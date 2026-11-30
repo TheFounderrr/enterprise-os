@@ -1,43 +1,46 @@
 from datetime import date, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, health, schemas as s
-from .config import database, origin
-from .models import Company, Department, Document, Event, Notification, Project, Request, Shift, Task, User
-from .policy import DIRECTOR, EMPLOYEE, HR, MANAGER, audit, notify, people, read, require, scoped, visible
-from .services import absence, dashboard, employee, history, media_type, project_info, projects_with_stats, record, remaining, span_days, staff_status, task, today
+from . import auth, documents, health, schemas as s
+from .config import database, security
+from .http_security import HttpSecurity
+from .identity import cancel_invitation, deliver_invitation, issue_invitation, revoke_identity_tokens
+from .models import Company, Department, Document, DocumentContent, Event, Notification, Project, Request, SecurityEvent, Shift, Task, User
+from .policy import DIRECTOR, EMPLOYEE, HR, MANAGER, TenantContext, audit, employee_target, notify, people, read, scoped, visible
+from .security_audit import Action, Outcome, record_event
+from .services import absence, dashboard, employee, history, project_info, projects_with_stats, record, remaining, span_days, staff_status, task, today
 
-app = FastAPI(title="Enterprise OS Professional Edition", version="0.3.0")
+app = FastAPI(
+    title="Enterprise OS Professional Edition", version="0.4.0", debug=False,
+    docs_url=None if security.production else "/docs",
+    swagger_ui_oauth2_redirect_url=None,
+    redoc_url=None if security.production else "/redoc",
+    openapi_url=None if security.production else "/openapi.json",
+)
+app.add_middleware(HttpSecurity, settings=security)
 api = APIRouter()
 DB = Annotated[Session, Depends(database)]
-Actor = Annotated[User, Depends(auth.current)]
-
-
-@app.middleware("http")
-async def security(request, call_next):
-    supplied = request.headers.get("origin")
-    if request.method not in ("GET", "HEAD", "OPTIONS") and supplied and supplied != origin:
-        return JSONResponse({"detail": "Запрос отклонён"}, status_code=403)
-    if request.headers.get("content-type", "").startswith("multipart/form-data"):
-        size = request.headers.get("content-length", "")
-        if not size.isdigit() or int(size) > 11 * 1024 * 1024:
-            return JSONResponse({"detail": "Размер загрузки превышает допустимый предел"}, status_code=413)
-    response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+Actor = Annotated[TenantContext, Depends(auth.current)]
 
 
 @app.exception_handler(IntegrityError)
 def conflict(request, error):
     return JSONResponse({"detail": "Такая запись уже существует или изменена другим пользователем"},
                         status_code=409)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(request, error):
+    details = [{"loc": item["loc"], "type": item["type"], "msg": "Некорректное значение"}
+               for item in error.errors()]
+    return JSONResponse({"detail": details}, status_code=422)
 
 
 def insert(db, user, model, entity, fields):
@@ -48,46 +51,49 @@ def insert(db, user, model, entity, fields):
     return item
 
 
-@api.get("/me")
+@api.get("/me", dependencies=[auth.guard("profile.read")])
 def me(db: DB, user: Actor):
     company = db.get(Company, user.company_id)
-    manager = db.scalar(scoped(User, user).where(User.id == user.manager_id))
-    return {**employee(user), "email": user.email, "phone": user.phone, "leave_days": remaining(db, user),
+    account = user.account
+    manager = db.scalar(scoped(User, user).where(User.id == account.manager_id))
+    return {**employee(account), "email": account.email, "phone": account.phone,
+            "leave_days": remaining(db, user, account),
             "company": company.name, "demo": company.demo, "manager": manager.name if manager else None}
 
 
-@api.patch("/me")
+@api.patch("/me", dependencies=[auth.guard("profile.update")])
 def profile(data: s.ProfileInput, db: DB, user: Actor):
-    user.phone = data.phone
+    user.account.phone = data.phone
     audit(db, user, "profile", user.id, "UPDATED")
     db.commit()
     return {"ok": True}
 
 
-@api.get("/overview")
+@api.get("/overview", dependencies=[auth.guard("overview.read")])
 def overview(db: DB, user: Actor, start: date | None = None, end: date | None = None,
              department: int | None = None):
     end = end or today()
     start = start or end - timedelta(days=29)
     if start > end or (end - start).days > 365:
         raise HTTPException(422, "Укажите период до 366 дней")
+    if department is not None:
+        read(db, visible(Department, user), Department, department)
     return dashboard(db, user, start, end, department)
 
 
-@api.get("/departments")
+@api.get("/departments", dependencies=[auth.guard("departments.read")])
 def departments(db: DB, user: Actor):
-    return [record(row, "name") for row in db.scalars(scoped(Department, user).order_by(Department.name))]
+    return [record(row, "name") for row in db.scalars(visible(Department, user).order_by(Department.name))]
 
 
-@api.post("/departments", status_code=201)
+@api.post("/departments", status_code=201, dependencies=[auth.guard("departments.create")])
 def create_department(data: s.DepartmentInput, db: DB, user: Actor):
-    require(user, DIRECTOR, HR)
     item = insert(db, user, Department, "department", data.model_dump())
     db.commit()
     return record(item, "name")
 
 
-@api.get("/employees")
+@api.get("/employees", dependencies=[auth.guard("employees.read")])
 def employees(db: DB, user: Actor):
     rows = list(db.scalars(people(user).order_by(User.name)))
     statuses = staff_status(db, user, [row.id for row in rows])
@@ -100,36 +106,34 @@ def validate_employee(db, user, data):
         raise HTTPException(403, "Роль HR назначает директор")
     if data.manager_id:
         manager = read(db, scoped(User, user), User, data.manager_id)
-        require(manager, DIRECTOR, MANAGER)
+        if manager.role not in (DIRECTOR, MANAGER):
+            raise HTTPException(403, "Недостаточно прав")
 
 
-@api.post("/employees", status_code=201)
-def create_employee(data: s.EmployeeCreate, db: DB, user: Actor):
-    require(user, DIRECTOR, HR)
+@api.post("/employees", status_code=201, dependencies=[auth.guard("employees.create")])
+def create_employee(data: s.EmployeeInput, db: DB, user: Actor):
     validate_employee(db, user, data)
-    fields = data.model_dump(exclude={"password"})
-    fields.update(email=data.email.lower(), password=auth.hasher.hash(data.password))
+    fields = data.model_dump()
+    fields.update(email=data.email.lower(), password="", status="INVITED")
     item = insert(db, user, User, "employee", fields)
+    token = issue_invitation(db, item)
+    record_event(db, Action.INVITATION_CREATED, user, target_id=item.id)
     db.commit()
-    return employee(item)
+    return {**employee(item), "invitation_sent": deliver_invitation(item.email, token)}
 
 
-@api.get("/employees/{key}/edit")
+@api.get("/employees/{key}/edit", dependencies=[auth.guard("employees.edit")])
 def employee_edit(key: int, db: DB, user: Actor):
-    require(user, DIRECTOR, HR)
-    item = read(db, scoped(User, user), User, key)
-    if item.role == DIRECTOR or item.id == user.id or (user.role == HR and item.role == HR):
-        raise HTTPException(403, "Этот профиль защищён")
+    item = employee_target(db, user, key)
     return {**employee(item), "email": item.email, "leave_days": item.leave_days}
 
 
-@api.patch("/employees/{key}")
+@api.patch("/employees/{key}", dependencies=[auth.guard("employees.edit")])
 def update_employee(key: int, data: s.EmployeeInput, db: DB, user: Actor):
-    require(user, DIRECTOR, HR)
-    item = read(db, scoped(User, user), User, key, lock=True)
-    if item.role == DIRECTOR or item.id == user.id or (user.role == HR and item.role == HR):
-        raise HTTPException(403, "Этот профиль защищён")
+    item = employee_target(db, user, key, lock=True)
     validate_employee(db, user, data)
+    role_changed = item.role != data.role
+    identity_changed = item.email != data.email.lower() or role_changed
     ancestor = data.manager_id
     visited = {item.id}
     while ancestor:
@@ -140,27 +144,67 @@ def update_employee(key: int, data: s.EmployeeInput, db: DB, user: Actor):
     for field, value in data.model_dump(exclude={"email"}).items():
         setattr(item, field, value)
     item.email = data.email.lower()
+    if identity_changed:
+        revoke_identity_tokens(db, item, actor=user)
+        record_event(db, Action.ACCOUNT_IDENTITY_CHANGED, user, target_id=item.id)
+        if role_changed:
+            record_event(db, Action.ROLE_CHANGED, user, target_id=item.id)
     audit(db, user, "employee", key, "UPDATED")
     db.commit()
     return employee(item)
 
 
-@api.get("/projects")
+@api.post("/employees/{key}/invitation", dependencies=[auth.guard("employees.invite")])
+def replace_employee_invitation(key: int, db: DB, user: Actor):
+    item = employee_target(db, user, key, lock=True)
+    if item.status != "INVITED":
+        raise HTTPException(409, "Приглашение доступно только для приглашённой учётной записи")
+    token = issue_invitation(db, item)
+    audit(db, user, "employee", key, "INVITATION_REPLACED")
+    record_event(db, Action.INVITATION_REPLACED, user, target_id=key)
+    db.commit()
+    return {"invitation_sent": deliver_invitation(item.email, token)}
+
+
+@api.delete("/employees/{key}/invitation", dependencies=[auth.guard("employees.invite")])
+def cancel_employee_invitation(key: int, db: DB, user: Actor):
+    item = employee_target(db, user, key, lock=True)
+    if item.status != "INVITED":
+        raise HTTPException(409, "Приглашение доступно только для приглашённой учётной записи")
+    if cancel_invitation(db, item):
+        audit(db, user, "employee", key, "INVITATION_CANCELLED")
+        record_event(db, Action.INVITATION_CANCELLED, user, target_id=key)
+    db.commit()
+    return {"ok": True}
+
+
+@api.post("/employees/{key}/deactivate", dependencies=[auth.guard("employees.deactivate")])
+def deactivate_employee(key: int, db: DB, user: Actor):
+    item = employee_target(db, user, key, lock=True)
+    if item.status != "DEACTIVATED":
+        item.status = "DEACTIVATED"
+        revoke_identity_tokens(db, item, actor=user)
+        audit(db, user, "employee", key, "DEACTIVATED")
+        record_event(db, Action.ACCOUNT_DEACTIVATED, user, target_id=key)
+    db.commit()
+    return employee(item)
+
+
+@api.get("/projects", dependencies=[auth.guard("projects.read")])
 def projects(db: DB, user: Actor):
     tasks = list(db.scalars(visible(Task, user).where(Task.status != "CANCELLED")))
     return projects_with_stats(db.scalars(visible(Project, user).order_by(Project.deadline)), tasks, today().isoformat())
 
 
-@api.post("/projects", status_code=201)
+@api.post("/projects", status_code=201, dependencies=[auth.guard("projects.create")])
 def create_project(data: s.ProjectInput, db: DB, user: Actor):
-    require(user, DIRECTOR)
     read(db, scoped(Department, user), Department, data.department_id)
     item = insert(db, user, Project, "project", data.model_dump(mode="json"))
     db.commit()
     return project_info(item, [], today().isoformat())
 
 
-@api.get("/projects/{key}")
+@api.get("/projects/{key}", dependencies=[auth.guard("projects.read")])
 def project(key: int, db: DB, user: Actor):
     row = read(db, visible(Project, user), Project, key)
     tasks = list(db.scalars(visible(Task, user).where(Task.project_id == key)))
@@ -168,14 +212,13 @@ def project(key: int, db: DB, user: Actor):
             "tasks": [task(t) for t in tasks]}
 
 
-@api.get("/tasks")
+@api.get("/tasks", dependencies=[auth.guard("tasks.read")])
 def tasks(db: DB, user: Actor):
     return [task(row) for row in db.scalars(visible(Task, user).order_by(Task.deadline, Task.id))]
 
 
-@api.post("/tasks", status_code=201)
+@api.post("/tasks", status_code=201, dependencies=[auth.guard("tasks.create")])
 def create_task(data: s.TaskInput, db: DB, user: Actor):
-    require(user, DIRECTOR, MANAGER)
     read(db, people(user), User, data.user_id)
     read(db, visible(Project, user), Project, data.project_id)
     item = insert(db, user, Task, "task", data.model_dump(mode="json"))
@@ -184,15 +227,14 @@ def create_task(data: s.TaskInput, db: DB, user: Actor):
     return task(item)
 
 
-@api.get("/tasks/{key}")
+@api.get("/tasks/{key}", dependencies=[auth.guard("tasks.read")])
 def task_detail(key: int, db: DB, user: Actor):
     row = read(db, visible(Task, user), Task, key)
-    return {**task(row), "history": history(db, user, "task", key)}
+    return {**task(row), "history": history(db, user, row)}
 
 
-@api.patch("/tasks/{key}")
+@api.patch("/tasks/{key}", dependencies=[auth.guard("tasks.update")])
 def change_task(key: int, data: s.TaskUpdate, db: DB, user: Actor):
-    require(user, DIRECTOR, MANAGER, EMPLOYEE)
     row = read(db, visible(Task, user), Task, key, lock=True)
     if user.role == EMPLOYEE and (data.status == "CANCELLED" or row.status == "CANCELLED"):
         raise HTTPException(403, "Статус доступен только руководителю")
@@ -204,16 +246,16 @@ def change_task(key: int, data: s.TaskUpdate, db: DB, user: Actor):
     return task(row)
 
 
-@api.post("/tasks/{key}/comments", status_code=201)
+@api.post("/tasks/{key}/comments", status_code=201, dependencies=[auth.guard("tasks.comment")])
 def comment(key: int, data: s.Message, db: DB, user: Actor):
     row = read(db, visible(Task, user), Task, key)
-    audit(db, user, "task", key, "COMMENT", text=data.text, author=user.name)
+    audit(db, user, "task", key, "COMMENT", text=data.text, author=user.account.name)
     if row.user_id != user.id:
         notify(db, user, row.user_id, f"Новый комментарий: {row.name}")
     else:
         creator = db.scalar(scoped(Event, user).where(Event.entity == "task", Event.entity_id == key,
                             Event.action == "CREATED").order_by(Event.id))
-        if creator and creator.actor_id != user.id:
+        if creator and creator.actor_id not in (None, user.id):
             notify(db, user, creator.actor_id, f"Новый комментарий: {row.name}")
     db.commit()
     return {"ok": True}
@@ -223,16 +265,20 @@ def request_row(row):
     return record(row, "user_id", "kind", "subtype", "start", "end", "status")
 
 
-@api.get("/requests")
+@api.get("/requests", dependencies=[auth.guard("requests.read")])
 def requests(db: DB, user: Actor):
     return [request_row(row) for row in db.scalars(visible(Request, user).order_by(Request.id.desc()))]
 
 
 async def save_request(db, user, kind, start, end, subtype, comment, file, key=None):
-    user = read(db, scoped(User, user), User, user.id, lock=True)
+    if security.production and (kind == "SICK" or file is not None):
+        record_event(db, Action.DOCUMENT_UPLOAD, user, outcome=Outcome.DENIED)
+        db.commit()
+        raise HTTPException(403, "Medical uploads are disabled in production")
+    applicant = read(db, scoped(User, user), User, user.id, lock=True)
     if end < start or (end - start).days > 365:
         raise HTTPException(422, "Проверьте даты заявления")
-    if kind == "LEAVE" and subtype == "ANNUAL" and span_days(start, end) > remaining(db, user):
+    if kind == "LEAVE" and subtype == "ANNUAL" and span_days(start, end) > remaining(db, user, applicant):
         raise HTTPException(422, "Недостаточно дней отпуска")
     row = None
     if key:
@@ -244,16 +290,17 @@ async def save_request(db, user, kind, start, end, subtype, comment, file, key=N
     if db.scalar(query.limit(1)):
         raise HTTPException(409, "На эти даты уже есть заявление")
     document = None
-    if kind == "SICK":
-        if not file:
-            raise HTTPException(422, "Приложите медицинский документ")
-        content = await file.read(10 * 1024 * 1024 + 1)
-        if len(content) > 10 * 1024 * 1024:
-            raise HTTPException(413, "Размер документа превышает 10 МБ")
-        media = media_type(content)
-        if media != file.content_type:
-            raise HTTPException(415, "Тип файла не соответствует содержимому")
-        document = {"media": media, "content": content}
+    if kind == "SICK" or file is not None:
+        try:
+            if file is None or kind != "SICK":
+                raise HTTPException(422, "A medical document is required only for sick leave")
+            document = await documents.verified_upload(file)
+        except HTTPException as error:
+            outcome = Outcome.ERROR if error.status_code == 503 else Outcome.DENIED
+            record_event(db, Action.DOCUMENT_UPLOAD, user, outcome=outcome)
+            record_event(db, Action.DOCUMENT_VALIDATION, user, outcome=outcome)
+            db.commit()
+            raise
     values = dict(start=start.isoformat(), end=end.isoformat(),
                   subtype=subtype if kind == "LEAVE" else "", comment=comment, status="PENDING")
     if row:
@@ -263,11 +310,9 @@ async def save_request(db, user, kind, start, end, subtype, comment, file, key=N
     else:
         row = insert(db, user, Request, "request", dict(user_id=user.id, kind=kind, **values))
     if document:
-        stored = db.scalar(scoped(Document, user).where(Document.request_id == row.id))
-        if stored:
-            stored.media, stored.content = document["media"], document["content"]
-        else:
-            db.add(Document(company_id=user.company_id, request_id=row.id, **document))
+        stored = documents.publish(db, user, row.id, *document)
+        record_event(db, Action.DOCUMENT_UPLOAD, user, target_id=stored.id)
+        record_event(db, Action.DOCUMENT_VALIDATION, user, target_id=stored.id)
     for hr in db.scalars(scoped(User, user).where(User.role == HR, User.id != user.id)):
         notify(db, user, hr.id, "Новое заявление на рассмотрение")
     notify(db, user, user.id, "Заявление отправлено")
@@ -275,7 +320,7 @@ async def save_request(db, user, kind, start, end, subtype, comment, file, key=N
     return request_row(row)
 
 
-@api.post("/requests", status_code=201)
+@api.post("/requests", status_code=201, dependencies=[auth.guard("requests.submit")])
 async def submit(db: DB, user: Actor, kind: Annotated[Literal["LEAVE", "SICK"], Form()],
                  start: Annotated[date, Form()], end: Annotated[date, Form()],
                  subtype: Annotated[Literal["ANNUAL", "UNPAID"], Form()] = "ANNUAL",
@@ -283,7 +328,7 @@ async def submit(db: DB, user: Actor, kind: Annotated[Literal["LEAVE", "SICK"], 
     return await save_request(db, user, kind, start, end, subtype, comment, file)
 
 
-@api.post("/requests/{key}/resubmit")
+@api.post("/requests/{key}/resubmit", dependencies=[auth.guard("requests.resubmit")])
 async def resubmit(key: int, db: DB, user: Actor, kind: Annotated[Literal["LEAVE", "SICK"], Form()],
                    start: Annotated[date, Form()], end: Annotated[date, Form()],
                    subtype: Annotated[Literal["ANNUAL", "UNPAID"], Form()] = "ANNUAL",
@@ -291,32 +336,49 @@ async def resubmit(key: int, db: DB, user: Actor, kind: Annotated[Literal["LEAVE
     return await save_request(db, user, kind, start, end, subtype, comment, file, key)
 
 
-@api.get("/requests/{key}")
+@api.get("/requests/{key}", dependencies=[auth.guard("requests.read")])
 def request_detail(key: int, db: DB, user: Actor):
     row = read(db, visible(Request, user), Request, key)
-    exists = db.scalar(scoped(Document, user).with_only_columns(Document.id).where(Document.request_id == key))
-    return {**request_row(row), "comment": row.comment, "document": bool(exists),
-            "history": history(db, user, "request", key)}
+    state = db.scalar(documents.document_query(user, key).with_only_columns(Document.state))
+    return {**request_row(row), "comment": row.comment, "document": state == "AVAILABLE",
+            "document_state": state, "history": history(db, user, row)}
 
 
-@api.get("/requests/{key}/document")
+@api.get("/requests/{key}/document", dependencies=[auth.guard("documents.download")])
 def download(key: int, db: DB, user: Actor):
-    read(db, visible(Request, user), Request, key)
-    document = db.scalar(scoped(Document, user).where(Document.request_id == key))
-    if not document:
-        raise HTTPException(404, "Документ не найден")
+    document = db.scalar(documents.document_query(user, key).where(Document.state == "AVAILABLE")
+                         .with_for_update(read=True, of=Document))
+    payload = db.get(DocumentContent, (user.company_id, document.id)) if document else None
+    if payload is None:
+        record_event(db, Action.DOCUMENT_DOWNLOAD, user, outcome=Outcome.DENIED)
+        db.commit()
+        raise HTTPException(404, "Document unavailable")
+    content, media = payload.content, document.media
     audit(db, user, "document", document.id, "DOWNLOADED")
+    record_event(db, Action.DOCUMENT_DOWNLOAD, user, target_id=document.id)
     db.commit()
-    extension = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}[document.media]
-    return Response(document.content, media_type=document.media, headers={
-        "Content-Disposition": f'attachment; filename="document.{extension}"',
-        "Content-Security-Policy": "sandbox",
+    return Response(content, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="document.{documents.EXTENSIONS[media]}"',
     })
 
 
-@api.post("/requests/{key}/decision")
+@api.get("/security/audit", dependencies=[auth.guard("security.audit.read")])
+def audit_log(db: DB, user: Actor, before: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None,
+              limit: Annotated[int, Query(ge=1, le=100)] = 50):
+    query = select(SecurityEvent).where(SecurityEvent.company_id == user.company_id,
+                                        SecurityEvent.resource_type != "DOCUMENT")
+    if before is not None:
+        query = query.where(SecurityEvent.id < before)
+    rows = list(db.scalars(query.order_by(SecurityEvent.id.desc()).limit(limit + 1)))
+    fields = ("id", "occurred_at", "actor_id", "event_type", "resource_type", "resource_id", "outcome", "request_id")
+    items = [{field: getattr(row, field) for field in fields} for row in rows[:limit]]
+    record_event(db, Action.AUDIT_VIEW, user)
+    db.commit()
+    return {"items": items, "next_before": items[-1]["id"] if len(rows) > limit else None}
+
+
+@api.post("/requests/{key}/decision", dependencies=[auth.guard("requests.decide")])
 def decide(key: int, data: s.Decision, db: DB, user: Actor):
-    require(user, HR)
     row = read(db, visible(Request, user), Request, key)
     applicant = read(db, scoped(User, user), User, row.user_id, lock=True)
     row = read(db, visible(Request, user), Request, key, lock=True)
@@ -328,7 +390,7 @@ def decide(key: int, data: s.Decision, db: DB, user: Actor):
     if data.status != "APPROVED" and not data.reason.strip():
         raise HTTPException(422, "Укажите причину решения")
     if data.status == "APPROVED" and row.kind == "LEAVE" and row.subtype == "ANNUAL":
-        if span_days(date.fromisoformat(row.start), date.fromisoformat(row.end)) > remaining(db, applicant):
+        if span_days(date.fromisoformat(row.start), date.fromisoformat(row.end)) > remaining(db, user, applicant):
             raise HTTPException(409, "Недостаточно дней отпуска")
     row.status = data.status
     audit(db, user, "request", key, data.status, reason=data.reason)
@@ -338,7 +400,7 @@ def decide(key: int, data: s.Decision, db: DB, user: Actor):
     return request_row(row)
 
 
-@api.get("/schedule")
+@api.get("/schedule", dependencies=[auth.guard("schedule.read")])
 def schedule(db: DB, user: Actor, start: date, end: date):
     if end < start or (end - start).days > 62:
         raise HTTPException(422, "Укажите период до 63 дней")
@@ -349,9 +411,8 @@ def schedule(db: DB, user: Actor, start: date, end: date):
             "absences": absence(db, user, ids, first, last)}
 
 
-@api.put("/schedule")
+@api.put("/schedule", dependencies=[auth.guard("schedule.assign")])
 def assign_shift(data: s.ShiftInput, db: DB, user: Actor):
-    require(user, DIRECTOR, HR, MANAGER)
     read(db, people(user), User, data.user_id, lock=True)
     day = data.day.isoformat()
     row = db.scalar(visible(Shift, user).where(Shift.user_id == data.user_id, Shift.day == day))
@@ -365,7 +426,7 @@ def assign_shift(data: s.ShiftInput, db: DB, user: Actor):
     return record(row, "user_id", "day", "kind")
 
 
-@api.post("/notifications/deadlines")
+@api.post("/notifications/deadlines", dependencies=[auth.guard("notifications.generate")])
 def deadline_reminders(db: DB, user: Actor):
     day = today()
     due = scoped(Task, user).where(
@@ -382,16 +443,16 @@ def deadline_reminders(db: DB, user: Actor):
     return {"ok": True}
 
 
-@api.get("/notifications")
+@api.get("/notifications", dependencies=[auth.guard("notifications.read")])
 def notifications(db: DB, user: Actor):
-    rows = db.scalars(scoped(Notification, user).where(Notification.user_id == user.id)
+    rows = db.scalars(visible(Notification, user)
                       .order_by(Notification.id.desc()).limit(100))
     return [record(row, "message", "read", "created_at") for row in rows]
 
 
-@api.patch("/notifications/{key}")
+@api.patch("/notifications/{key}", dependencies=[auth.guard("notifications.mark_read")])
 def mark_read(key: int, db: DB, user: Actor):
-    query = scoped(Notification, user).where(Notification.user_id == user.id)
+    query = visible(Notification, user)
     row = read(db, query, Notification, key)
     row.read = True
     db.commit()

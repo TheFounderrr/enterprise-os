@@ -9,7 +9,7 @@ import { Avatar, Badge, Empty, Field, Loading, Panel, Table } from "./ui";
 import { ProjectTable } from "./dashboard";
 
 type Props = {section:string; id:number; user:User; people:Employee[]; departments:Department[]; projects:Project[]; tasks:Task[]; requests:RequestRow[]; open:(kind:string,row?:RequestRow)=>void; refresh:()=>void; revision:number};
-type RequestDetail = RequestRow & {comment:string; document:boolean; history:Event[]};
+type RequestDetail = RequestRow & {comment:string; document:boolean; document_state:"AVAILABLE" | "QUARANTINED" | "DELETED" | null; history:Event[]};
 
 function Header({title,summary,action}: {title:string;summary?:string;action?:ReactNode}) {
   return <div className="page-head"><div><h1>{title}</h1>{summary && <p>{summary}</p>}</div>{action}</div>;
@@ -57,6 +57,8 @@ function Detail({props}: {props:Props}) {
       <Header title={labels[data.kind]} summary={findName(people,data.user_id)} action={<Badge value={data.status}/>}/>
       <Panel title="Сведения о заявлении"><dl className="details"><dt>Период</dt><dd>{dateText(data.start)} — {dateText(data.end)}</dd>{data.subtype && <><dt>Тип отпуска</dt><dd>{labels[data.subtype]}</dd></>}{data.comment && <><dt>Комментарий</dt><dd>{data.comment}</dd></>}</dl>
         {data.document && <a className="button" href={"/api/requests/" + id + "/document"}><Download size={17}/>Скачать документ</a>}
+        {data.document_state === "QUARANTINED" && <p className="muted">Документ недоступен до завершения проверки.</p>}
+        {data.document_state === "DELETED" && <p className="muted">Срок хранения документа истёк.</p>}
         {data.status === "RETURNED" && data.user_id === user.id && plus("Исправить заявление",() => open(data.kind,data))}
       </Panel>
       {user.role === "HR" && data.user_id !== user.id && data.status === "PENDING" && <Panel title="Решение HR"><form onSubmit={e => {e.preventDefault();const form = e.currentTarget;void send("/requests/" + id + "/decision","POST",Object.fromEntries(new FormData(form)),form);}}>
@@ -126,14 +128,30 @@ function ScheduleView({user,people,open,revision,absenceOnly}:Props & {absenceOn
 function Profile({user,departments,refresh}:Props) {
   const [message,setMessage] = useState("");
   const [error,setError] = useState("");
+  const [passwordError,setPasswordError] = useState("");
+  const [changingPassword,setChangingPassword] = useState(false);
   async function save(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");setMessage("");
     try {await api("/me","PATCH",Object.fromEntries(new FormData(e.currentTarget)));refresh();setMessage("Профиль обновлён.");} catch(e) {setError((e as Error).message);}
   }
+  async function changePassword(e:FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setChangingPassword(true);setPasswordError("");
+    try {
+      await api("/auth/password","POST",Object.fromEntries(new FormData(e.currentTarget)));
+      window.dispatchEvent(new Event("session-expired"));
+    } catch (e) {setPasswordError((e as Error).message);} finally {setChangingPassword(false);}
+  }
   return <><Header title="Мой профиль"/><Panel title="Контактные данные"><div className="profile-head"><Avatar name={user.name}/><div><h2>{user.name}</h2><p>{user.position} · {findName(departments,user.department_id)}</p></div></div>
     <form onSubmit={save}><Field label="Email"><input value={user.email} readOnly/></Field><Field label="Телефон"><input type="tel" name="phone" maxLength={40} defaultValue={user.phone}/></Field>
-    {error && <p className="error" role="alert">{error}</p>}{message && <p role="status">{message}</p>}<button className="primary">Сохранить профиль</button></form></Panel></>;
+    {error && <p className="error" role="alert">{error}</p>}{message && <p role="status">{message}</p>}<button className="primary">Сохранить профиль</button></form></Panel>
+    <Panel title="Сменить пароль"><form onSubmit={changePassword}>
+      <Field label="Текущий пароль"><input name="current_password" type="password" autoComplete="current-password" maxLength={128} required/></Field>
+      <Field label="Новый пароль"><input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></Field>
+      {passwordError && <p className="error" role="alert">{passwordError}</p>}
+      <button className="primary" disabled={changingPassword}>Сменить пароль и выйти</button>
+    </form></Panel></>;
 }
 
 export function Section(props:Props) {

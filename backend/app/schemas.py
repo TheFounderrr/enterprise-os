@@ -23,6 +23,11 @@ class Reset(BaseModel):
     password: Password
 
 
+class ChangePassword(BaseModel):
+    current_password: Annotated[str, Field(max_length=128)]
+    password: Password
+
+
 class DepartmentInput(BaseModel):
     name: Name
 
@@ -35,10 +40,6 @@ class EmployeeInput(BaseModel):
     manager_id: int | None = None
     position: Annotated[str, Field(max_length=120)]
     leave_days: Annotated[int, Field(ge=0, le=365)] = 24
-
-
-class EmployeeCreate(EmployeeInput):
-    password: Password
 
 
 class ProfileInput(BaseModel):

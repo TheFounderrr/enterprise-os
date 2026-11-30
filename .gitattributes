@@ -1,0 +1,2 @@
+# Alembic code-generation template. Keep migrations and developer scripts detectable.
+backend/alembic/script.py.mako linguist-detectable=false

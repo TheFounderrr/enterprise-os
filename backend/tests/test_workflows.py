@@ -1,21 +1,20 @@
 import os
 import secrets
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import Mock
 
 import pytest
+from conftest import BrowserClient, synthetic_pdf
 from fastapi.testclient import TestClient
 
-os.environ["DATABASE_URL"] = "sqlite://"
-os.environ["COOKIE_SECURE"] = "false"
-
-from app import health
+from app import documents, health
 from app.auth import digest, hasher, issue
 from app.config import database
 from app.main import app
-from app.models import Base, Company, Department, Project, Session, User
+from app.models import Base, Company, Department, Document, DocumentContent, Project, Request, SecurityEvent, Session, User, now
+from app.security_retention import expire_documents
 from app.services import today
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
@@ -71,7 +70,7 @@ def workspace(tmp_path_factory):
 
 
 def client(role=None):
-    session = TestClient(app)
+    session = BrowserClient(app)
     if role:
         response = session.post("/api/auth/login", json={"email": f"{role}@demo.example", "password": password})
         assert response.status_code == 200, response.text
@@ -113,6 +112,42 @@ def test_auth_and_origin(workspace):
     assert staff.get("/api/me").status_code == 401
 
 
+def test_browser_csrf_survives_real_login_rotation_and_logout(workspace):
+    with client() as browser:
+        boot = {"X-CSRF-Bootstrap": "1"}
+        old = browser.get("/api/auth/csrf", headers=boot).json()["token"]
+        login = browser.post("/api/auth/login", json={"email": "director@demo.example", "password": password})
+        session = login.headers["set-cookie"]
+        assert "enterprise_session=" in session and "Max-Age=28800" in session
+        assert "HttpOnly" in session and "Path=/api" in session and "Secure" not in session
+        headers = {"Origin": "http://localhost:3000", "X-CSRF-Token": old}
+        assert TestClient.request(browser, "PATCH", "/api/me", headers=headers, json={"phone": ""}).status_code == 403
+        assert browser.patch("/api/me", json={"phone": ""}).status_code == 200
+        signed_in = browser.get("/api/auth/csrf", headers=boot).json()["token"]
+        logout = browser.post("/api/auth/logout")
+        assert logout.status_code == 200
+        assert any(cookie.startswith("enterprise_session=") and "Max-Age=0" in cookie
+                   for cookie in logout.headers.get_list("set-cookie"))
+        headers["X-CSRF-Token"] = signed_in
+        assert TestClient.request(browser, "POST", "/api/auth/logout", headers=headers).status_code == 403
+
+
+def test_production_disables_medical_uploads(workspace, monkeypatch):
+    from dataclasses import replace
+
+    from app import main
+
+    monkeypatch.setattr(main, "security", replace(main.security, environment="production"))
+    monkeypatch.setattr(documents, "scan", lambda _: pytest.fail("Production upload reached the scanner."))
+    with client("director") as browser:
+        day = today().isoformat()
+        form = {"kind": "SICK", "start": day, "end": day}
+        for path in ("/api/requests", "/api/requests/1/resubmit"):
+            response = browser.post(path, data=form, files={"file": ("synthetic.pdf", b"%PDF-example",
+                                                                    "application/pdf")})
+            assert response.status_code == 403
+
+
 def test_employees_and_tasks(workspace):
     ids, _ = workspace
     director, manager, staff, other = [client(role) for role in ("director", "manager", "staff", "other")]
@@ -146,7 +181,8 @@ def test_employees_and_tasks(workspace):
     assert staff.patch(f"/api/notifications/{notification['id']}").status_code == 200
 
 
-def test_request_workflow_and_private_documents(workspace):
+def test_request_workflow_and_private_documents(workspace, monkeypatch):
+    monkeypatch.setattr(documents, "scan", lambda content: None)
     staff, peer, hr, director, manager, other = [client(role) for role in
                                                   ("staff", "peer", "hr", "director", "manager", "other")]
     day = today()
@@ -164,7 +200,7 @@ def test_request_workflow_and_private_documents(workspace):
     sick = {"kind":"SICK", "start":(day+timedelta(days=3)).isoformat(), "end":(day+timedelta(days=4)).isoformat()}
     invalid = staff.post("/api/requests", data=sick, files={"file":("bad.pdf",b"<html>","application/pdf")})
     assert invalid.status_code == 415
-    content = b"%PDF-1.7\n%%EOF\n"
+    content = synthetic_pdf()
     valid = staff.post("/api/requests", data=sick, files={"file":("../../private.pdf",content,"application/pdf")})
     assert valid.status_code == 201, valid.text
     sick_id = valid.json()["id"]
@@ -240,3 +276,106 @@ def test_session_expiry_and_one_time_password_reset(workspace):
     assert peer.post("/api/auth/reset", json=data).status_code == 400
     assert peer.post("/api/auth/login", json={"email":"peer@demo.example", "password":data["password"]}).status_code == 200
 
+
+def upload(browser, day, content, media="application/pdf"):
+    return browser.post("/api/requests", data={"kind": "SICK", "start": day, "end": day},
+                        files={"file": ("private-name.pdf", content, media)})
+
+
+def test_document_screening_fails_closed(workspace, monkeypatch):
+    monkeypatch.delenv("CLAMD_LOCAL_PORT", raising=False)
+    day = (date.today() + timedelta(days=45)).isoformat()
+    _, sessions = workspace
+    with client("staff") as employee:
+        assert upload(employee, day, b"text", "text/plain").status_code == 415
+        malformed = upload(employee, day, b"%PDF-1.7\n%%EOF\n")
+        assert malformed.status_code == 415
+        response = upload(employee, day, synthetic_pdf())
+        assert response.status_code == 503
+        assert "private-name" not in response.text
+    with sessions() as db:
+        assert db.scalar(select(Request.id).where(Request.start == day)) is None
+        events = list(db.scalars(select(SecurityEvent).where(SecurityEvent.request_id ==
+                                                             response.headers["x-request-id"])))
+        assert {row.event_type for row in events} == {"DOCUMENT_UPLOAD", "DOCUMENT_VALIDATION"}
+        assert {row.outcome for row in events} == {"ERROR"}
+
+
+def test_document_retention_and_audit_privacy(workspace, monkeypatch):
+    monkeypatch.setattr(documents, "scan", lambda content: None)
+    day = (date.today() + timedelta(days=53)).isoformat()
+    ids, sessions = workspace
+    with client("staff") as owner, client("director") as director, client("hr") as hr:
+        submitted = upload(owner, day, synthetic_pdf())
+        assert submitted.status_code == 201
+        key = submitted.json()["id"]
+        endpoint = f"/api/requests/{key}/document"
+        assert director.get(endpoint).status_code == 404
+        assert hr.get(endpoint).headers["cache-control"] == "no-store"
+        assert hr.get("/api/security/audit").status_code == 403
+        page = director.get("/api/security/audit?limit=1").json()
+        assert len(page["items"]) == 1 and page["next_before"]
+        next_page = director.get(f'/api/security/audit?before={page["next_before"]}&limit=1').json()
+        assert next_page["items"][0]["id"] < page["items"][0]["id"]
+        assert all(row["resource_type"] != "DOCUMENT"
+                   for row in director.get("/api/security/audit?limit=100").json()["items"])
+        cutoff = now() - timedelta(days=365)
+        with sessions.begin() as db:
+            request = db.get(Request, key)
+            metadata = db.scalar(select(Document).where(Document.request_id == key))
+            company_id, document_id = metadata.company_id, metadata.id
+            request.status = "APPROVED"
+            metadata.updated_at = request.updated_at = cutoff - timedelta(days=1)
+        with sessions.begin() as db:
+            other_company = db.scalar(select(Company.id).where(Company.id != company_id))
+            assert expire_documents(db, other_company, cutoff, 10, True) == 0
+            assert expire_documents(db, company_id, cutoff, 10, False) == 1
+            assert db.get(DocumentContent, (company_id, document_id)) is not None
+            assert expire_documents(db, company_id, cutoff, 10, True) == 1
+        with sessions.begin() as db:
+            assert expire_documents(db, company_id, cutoff, 10, True) == 0
+            assert db.get(DocumentContent, (company_id, document_id)) is None
+            assert db.scalar(select(SecurityEvent.id).where(
+                SecurityEvent.event_type == "DOCUMENT_DELETED", SecurityEvent.resource_id == document_id,
+            ))
+        assert owner.get(endpoint).status_code == 404
+        detail = owner.get(f"/api/requests/{key}").json()
+        assert detail["document"] is False and detail["document_state"] == "DELETED"
+
+
+def test_audit_failure_rolls_back_document_submission(workspace, monkeypatch):
+    monkeypatch.setattr(documents, "scan", lambda content: None)
+    _, sessions = workspace
+    day = (date.today() + timedelta(days=67)).isoformat()
+
+    def fail_document_event(db, *_):
+        if any(isinstance(row, SecurityEvent) and row.event_type == "DOCUMENT_VALIDATION" for row in db.new):
+            raise RuntimeError("synthetic persistence failure")
+
+    with client("staff") as owner:
+        event.listen(sessions.class_, "before_flush", fail_document_event)
+        try:
+            response = upload(owner, day, synthetic_pdf())
+            assert response.status_code == 500
+        finally:
+            event.remove(sessions.class_, "before_flush", fail_document_event)
+    with sessions() as db:
+        assert db.scalar(select(Request.id).where(Request.start == day)) is None
+
+
+def test_audit_credentials_are_redacted_and_tenant_scoped(workspace):
+    ids, sessions = workspace
+    marker = secrets.token_urlsafe(24)
+    with client() as anonymous:
+        rejected = anonymous.post("/api/auth/login", headers={"X-Request-ID": marker},
+                                  json={"email": "staff@demo.example", "password": marker})
+        assert rejected.status_code == 401
+    with sessions.begin() as db:
+        failed = db.scalar(select(SecurityEvent).where(SecurityEvent.request_id ==
+                                                       rejected.headers["x-request-id"]))
+        assert failed.outcome == "DENIED" and failed.actor_id is None and failed.company_id is None
+        assert marker not in rejected.headers["x-request-id"] and marker not in rejected.text
+    with client("other"), client("director") as director:
+        audit_log = director.get("/api/security/audit?limit=100").json()["items"]
+        assert audit_log
+        assert all(row["actor_id"] != ids["other"] and row["request_id"] != failed.request_id for row in audit_log)

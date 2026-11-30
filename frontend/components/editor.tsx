@@ -13,6 +13,8 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
   const kind = shiftDefaults.length ? "shift" : editorKind;
   const [pending,setPending] = useState(false);
   const [error,setError] = useState("");
+  const [notice,setNotice] = useState("");
+  const [created,setCreated] = useState(false);
   const [draft,setDraft] = useState<FormData>();
   const employeeId = kind.startsWith("employee:") ? Number(kind.split(":")[1]) : 0;
   const [person,setPerson] = useState<Employee & {email:string;leave_days:number}>();
@@ -38,9 +40,24 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
       } else {
         const fields = Object.fromEntries(form);
         if (fields.manager_id === "") delete fields.manager_id;
-        await api(employeeId ? "/employees/" + employeeId : paths[kind],employeeId ? "PATCH" : kind === "shift" ? "PUT" : "POST",fields);
+        const result = await api<{invitation_sent?:boolean}>(employeeId ? "/employees/" + employeeId : paths[kind],employeeId ? "PATCH" : kind === "shift" ? "PUT" : "POST",fields);
+        if (kind === "employee" && !employeeId && result.invitation_sent === false) {
+          setCreated(true);
+          setNotice("Учётная запись создана. Письмо не отправлено. Приглашение можно отправить повторно из профиля.");
+          return;
+        }
       }
       saved();
+    } catch (e) {setError((e as Error).message);} finally {setPending(false);}
+  }
+  async function manageAccount(action:"replace"|"cancel"|"deactivate") {
+    if (action === "deactivate" && !window.confirm("Деактивировать учётную запись и завершить её сессии?")) return;
+    setPending(true);setError("");setNotice("");
+    try {
+      const path = "/employees/" + employeeId + (action === "deactivate" ? "/deactivate" : "/invitation");
+      const result = await api<{invitation_sent?:boolean}>(path,action === "cancel" ? "DELETE" : "POST");
+      if (action === "deactivate") saved();
+      else setNotice(action === "cancel" ? "Приглашение отменено." : result.invitation_sent ? "Приглашение отправлено." : "Письмо не отправлено.");
     } catch (e) {setError((e as Error).message);} finally {setPending(false);}
   }
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -55,6 +72,7 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
     } else void save(form);
   }
   if (employeeId && !person) return <p role="status">{error || "Загрузка профиля…"}</p>;
+  if (created) return <><p role="status">{notice}</p><button type="button" onClick={saved}>Готово</button></>;
   return <>
     <form onSubmit={submit} hidden={!!draft}>
       {request && <>
@@ -65,7 +83,7 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
       </>}
       {(employee || ["department","project","task"].includes(kind)) && <Field label={employee ? "Имя и фамилия" : "Название"}><input name="name" defaultValue={person?.name} maxLength={160} required/></Field>}
       {(employee || kind === "project") && <Field label="Отдел"><select name="department_id" defaultValue={person?.department_id || ""} required><option value="">Выберите отдел</option>{departmentOptions}</select></Field>}
-      {employee && <><Field label="Email"><input name="email" type="email" defaultValue={person?.email} required/></Field>{!person && <Field label="Временный пароль"><input name="password" type="password" minLength={12} maxLength={128} required/></Field>}
+      {employee && <><Field label="Email"><input name="email" type="email" defaultValue={person?.email} required/></Field>
         <div className="form-grid"><Field label="Должность"><input name="position" defaultValue={person?.position} maxLength={120} required/></Field><Field label="Роль"><select name="role" defaultValue={person?.role || "EMPLOYEE"}><option value="EMPLOYEE">Сотрудник</option><option value="MANAGER">Руководитель</option>{user.role === "DIRECTOR" && <option value="HR">HR-специалист</option>}</select></Field></div>
         <Field label="Руководитель"><select name="manager_id" defaultValue={person?.manager_id || ""}><option value="">Без руководителя</option>{people.filter(p => p.id !== employeeId && ["DIRECTOR","MANAGER"].includes(p.role)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
         <Field label="Годовой лимит отпуска"><input name="leave_days" type="number" min={0} max={365} defaultValue={person?.leave_days ?? 24} required/></Field></>}
@@ -74,6 +92,14 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
         <Field label="Исполнитель"><select name="user_id" required><option value="">Выберите исполнителя</option>{employeeOptions}</select></Field><Field label="Приоритет"><select name="priority" defaultValue="MEDIUM">{["LOW","MEDIUM","HIGH"].map(p => <option key={p} value={p}>{labels[p]}</option>)}</select></Field></>}
       {kind === "shift" && <><Field label="Сотрудник"><select name="user_id" required defaultValue={shiftDefaults[0] || ""}><option value="">Выберите сотрудника</option>{employeeOptions}</select></Field><Field label="Дата"><input name="day" type="date" required defaultValue={shiftDefaults[1] || dateKey()}/></Field><Field label="Смена"><select name="kind" defaultValue={shiftDefaults[2] || "DAY"}>{["DAY","NIGHT","OFF"].map(p => <option key={p} value={p}>{labels[p]}</option>)}</select></Field></>}
       {!draft && error && <p className="error" role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {person && <div className="form-actions">
+        {person.status === "INVITED" && <>
+          <button type="button" disabled={pending} onClick={() => manageAccount("replace")}>Отправить новое приглашение</button>
+          <button type="button" disabled={pending} onClick={() => manageAccount("cancel")}>Отменить приглашение</button>
+        </>}
+        {person.status !== "DEACTIVATED" && <button type="button" disabled={pending} onClick={() => manageAccount("deactivate")}>Деактивировать</button>}
+      </div>}
       <div className="form-actions"><button type="button" onClick={close}>Отмена</button><button className="primary" disabled={pending}>{request ? "Продолжить" : "Сохранить"}</button></div>
     </form>
     {draft && <div className="review"><h3>Проверьте заявление</h3><p>{dateText(String(draft.get("start")))} — {dateText(String(draft.get("end")))}</p>

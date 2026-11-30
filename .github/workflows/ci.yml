@@ -5,30 +5,44 @@ on: [push, pull_request]
 permissions:
   contents: read
 
-jobs:
-  frontend:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run build
-      - run: npm run typecheck
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
+jobs:
   backend:
+    name: Backend quality and SQLite
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements-test.txt"
+      - run: python -m pip check
+      - run: python -m compileall -q app tests
+      - run: python -m pytest -ra
+
+  postgres:
+    name: PostgreSQL 16 integration and migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
         working-directory: backend
     services:
       postgres:
@@ -38,48 +52,272 @@ jobs:
           POSTGRES_USER: enterprise
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
-          - 5432/tcp
+          - "127.0.0.1:55432:5432"
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U enterprise -d enterprise_test"
           --health-interval 3s
           --health-timeout 3s
           --health-retries 20
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql+psycopg://enterprise@127.0.0.1:55432/enterprise_test
+      ENTERPRISE_TEST_DATABASE_URL: postgresql+psycopg://enterprise@127.0.0.1:55432/enterprise_test
+      ENTERPRISE_REQUIRE_POSTGRES: '1'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: "python -m pip install --only-binary=:all: -r requirements-test.txt"
-      - run: python -m pip check
-      - name: Backend tests on SQLite
-        run: python -m pytest -q
-      - name: Migrate fresh PostgreSQL and check schema drift
-        env:
-          DATABASE_URL: postgresql+psycopg://enterprise@127.0.0.1:${{ job.services.postgres.ports[5432] }}/enterprise_test
+      - name: Apply one reviewed head and detect drift
         run: |
           python -m alembic upgrade head
+          PYTHONPATH=. python ../scripts/ci/check_migrations.py
           python -m alembic check
-      - name: Integration tests on migrated PostgreSQL
-        env:
-          ENTERPRISE_TEST_DATABASE_URL: postgresql+psycopg://enterprise@127.0.0.1:${{ job.services.postgres.ports[5432] }}/enterprise_test
-        run: python -m pytest -q tests/test_workflows.py
+      - run: python -m pytest -ra
 
-  compose:
+  browser:
+    name: Frontend, browser and live ClamAV
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build and smoke-test the Compose stack
-        run: |
-          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-          docker compose up --build --wait --wait-timeout 120
-          curl --fail --silent --show-error http://localhost:3000/api/health/live
-          curl --fail --silent --show-error http://localhost:3000/api/health/ready
-          curl --fail --silent --show-error --output /dev/null http://localhost:3000/
-      - name: Stop the CI stack
-        if: always()
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
         env:
-          POSTGRES_PASSWORD: unused-for-teardown
-        run: docker compose down
+          POSTGRES_DB: enterprise_browser
+          POSTGRES_USER: enterprise
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - "127.0.0.1:55432:5432"
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U enterprise -d enterprise_browser"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      APP_ENV: test
+      APP_ORIGIN: http://127.0.0.1:3000
+      ALLOWED_ORIGINS: http://127.0.0.1:3000
+      COOKIE_SECURE: 'false'
+      DATABASE_URL: postgresql+psycopg://enterprise@127.0.0.1:55432/enterprise_browser
+      BACKEND_URL: http://127.0.0.1:8000
+      E2E_URL: http://127.0.0.1:3000
+      CLAMD_LOCAL_PORT: '3310'
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: "python -m pip install --only-binary=:all: -r requirements.txt"
+        working-directory: backend
+      - run: npm ci
+        working-directory: frontend
+      - name: Check frontend and install Chromium
+        working-directory: frontend
+        run: |
+          npm run lint
+          npm run build
+          npm run typecheck
+          npx --no-install playwright install --with-deps chromium
+      - name: Start and verify real ClamAV
+        run: |
+          docker run --detach --name enterprise-ci-clamav --publish 127.0.0.1:3310:3310 clamav/clamav:1.4
+          PYTHONPATH=backend python scripts/ci/clamav_smoke.py
+      - name: Test the production Next.js build with a disposable database
+        run: |
+          DEMO_PASSWORD="$(openssl rand -hex 24)"
+          export DEMO_PASSWORD
+          printf '::add-mask::%s\n' "$DEMO_PASSWORD"
+          pids=()
+          trap '
+            if (( ${#pids[@]} )); then
+              kill "${pids[@]}" 2>/dev/null || true
+              wait "${pids[@]}" 2>/dev/null || true
+            fi
+          ' EXIT
+          trap 'exit 129' HUP
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          pushd backend || exit
+          python -m alembic upgrade head
+          python -m app.seed
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log >"$RUNNER_TEMP/enterprise-api.log" 2>&1 &
+          pids+=("$!")
+          popd || exit
+          pushd frontend || exit
+          node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$RUNNER_TEMP/enterprise-web.log" 2>&1 &
+          pids+=("$!")
+          curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 --max-time 3 "$E2E_URL/api/health/ready"
+          status=0
+          npm run e2e -- --workers=1 --reporter=./tests/ci-reporter.ts || status=$?
+          if test -f ci-browser-results.txt; then cat ci-browser-results.txt; fi
+          exit "$status"
+      - name: Retain sanitized browser results on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-failure-summary
+          path: frontend/ci-browser-results.txt
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Stop ClamAV
+        if: always()
+        run: docker rm --force enterprise-ci-clamav 2>/dev/null || true
+
+  dependencies:
+    name: Dependency security audits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Audit Python runtime and test pins
+        run: |
+          python -m pip install --only-binary=:all: pip-audit==2.10.1
+          python -m pip_audit --no-deps --disable-pip -r backend/requirements-test.txt
+      - name: Audit npm runtime and development lock
+        if: success() || failure()
+        run: npm audit --audit-level=high
+        working-directory: frontend
+
+  static:
+    name: Static security and workflow validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Validate GitHub Actions workflows
+        run: |
+          bash scripts/ci/install-tool.sh actionlint "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/actionlint"
+      - name: Run Semgrep for Python and TypeScript
+        if: success() || failure()
+        run: |
+          python -m pip install --only-binary=:all: semgrep==1.187.0
+          python scripts/ci/static_analysis.py
+
+  secrets:
+    name: Secret detection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - run: python scripts/ci/check_secret_policy.py
+      - name: Run redacted Gitleaks history scan
+        if: success() || failure()
+        run: |
+          bash scripts/ci/install-tool.sh gitleaks "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/gitleaks" git --redact=100 --no-banner --log-opts="--all HEAD" .
+
+  containers:
+    name: Container build, startup and vulnerability scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: enterprise-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set disposable Compose credentials
+        run: |
+          password="$(openssl rand -hex 24)"
+          printf '::add-mask::%s\n' "$password"
+          printf 'POSTGRES_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
+      - name: Validate Compose and build both images
+        id: build
+        run: |
+          docker compose config --quiet
+          docker compose build
+      - name: Verify non-root execution, migration, health and shutdown
+        run: |
+          docker compose up --no-build --wait --wait-timeout 120
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps -a -q migrate)")" = 0
+          for service in backend frontend; do
+            uid="$(docker compose exec -T "$service" id -u)"
+            test "$uid" -gt 0
+          done
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/health/live
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/health/ready
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:3000/
+          docker compose stop --timeout 10
+          test -z "$(docker compose ps --status running -q)"
+      - name: Verify unsafe production startup fails closed
+        run: |
+          status=0
+          timeout 20s docker compose run --rm --no-deps -e APP_ENV=production backend >"$RUNNER_TEMP/production-startup.log" 2>&1 || status=$?
+          test "$status" -eq 1
+          grep -q 'ConfigurationError' "$RUNNER_TEMP/production-startup.log"
+      - name: Scan both built images with Trivy
+        id: image_scan
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          bash scripts/ci/install-tool.sh trivy "$RUNNER_TEMP/bin"
+          export TRIVY_REPORT_DIR="$RUNNER_TEMP/container-inventories"
+          mkdir -p "$TRIVY_REPORT_DIR"
+          result=0
+          for service in backend frontend; do
+            case "$service" in
+              backend) image=enterprise-os-backend:0.4.0 ;;
+              frontend) image=enterprise-ci-frontend ;;
+            esac
+            docker image inspect --format '{{.Id}} {{.Size}}' "$image" | tee "$TRIVY_REPORT_DIR/$service-image.txt"
+            report="$RUNNER_TEMP/$service-trivy.json"
+            "$RUNNER_TEMP/bin/trivy" image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --no-progress \
+              --format json --output "$report" "$image" || result=1
+            if test -s "$report"; then
+              jq '[.Results[] | . as $target | .Vulnerabilities[]? | {target:$target.Target, ecosystem:$target.Type,
+                advisory:.VulnerabilityID, package:.PkgName, installed:.InstalledVersion, fixed:.FixedVersion,
+                severity:.Severity, status:.Status}]' "$report" > "$TRIVY_REPORT_DIR/$service-vulnerabilities.json"
+              jq -c --arg service "$service" '{service:$service, high:map(select(.severity=="HIGH"))|length,
+                critical:map(select(.severity=="CRITICAL"))|length}' "$TRIVY_REPORT_DIR/$service-vulnerabilities.json"
+            else
+              printf 'Trivy did not produce a report for %s\n' "$service"
+              result=1
+            fi
+          done
+          exit "$result"
+      - name: Retain container vulnerability inventories
+        if: ${{ !cancelled() && steps.image_scan.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-vulnerability-inventories
+          path: ${{ runner.temp }}/container-inventories/
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Remove disposable Compose resources
+        if: always()
+        run: docker compose down --volumes --remove-orphans

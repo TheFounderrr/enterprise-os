@@ -57,6 +57,7 @@ demo-credentials.txt
 *.tmp
 *.swp
 playwright-report/
+frontend/ci-browser-results.txt
 test-results/
 .vscode/
 frontend/next-env.d.ts
