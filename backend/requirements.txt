@@ -1,12 +1,12 @@
 fastapi==0.165.0
 uvicorn==0.54.0
-SQLAlchemy==2.0.58
+SQLAlchemy==2.1.9
 alembic==1.20.1
-psycopg[binary]==3.2.13
+psycopg[binary]==3.3.9
 argon2-cffi==25.1.0
 python-dotenv==1.2.4
 python-multipart==0.0.34
-pydantic[email]==2.11.10
+pydantic[email]==2.14.4
 tzdata==2026.6
 pypdf==7.2.0
 Pillow==13.0.0
@@ -27,9 +27,9 @@ idna==3.20
 Mako==1.4.3
 MarkupSafe==3.0.4
 opentelemetry-api==1.45.2
-psycopg-binary==3.2.13
+psycopg-binary==3.3.9
 pycparser==3.12
-pydantic-core==2.33.2
+pydantic-core==2.50.5
 starlette==1.10.0
 typing-extensions==4.16.0
 typing-inspection==0.4.5
