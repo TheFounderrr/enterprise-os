@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { UploadCloud } from "lucide-react";
-import { api, dateKey, dateText, labels, type Department, type Employee, type Project, type RequestRow, type User } from "./data";
+import { api, dateKey, dateText, labels, leaveCommand, type Department, type Employee, type LeaveBalance, type Project, type RequestRow, type User } from "./data";
 import { Field } from "./ui";
 
 export function Editor({kind:editorKind,row,user,people,projects,departments,close,saved}: {
@@ -16,12 +16,25 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
   const [notice,setNotice] = useState("");
   const [created,setCreated] = useState(false);
   const [draft,setDraft] = useState<FormData>();
+  const [commandKey,setCommandKey] = useState("");
+  const [preview,setPreview] = useState<(LeaveBalance & {requested_days:number})[]>();
+  const [previewError,setPreviewError] = useState("");
+  const annual = kind === "LEAVE" && draft?.get("subtype") === "ANNUAL";
+  useEffect(() => {
+    if (!annual || !draft) return;
+    let active = true;
+    const params = new URLSearchParams({start:String(draft.get("start")), end:String(draft.get("end"))});
+    void api<(LeaveBalance & {requested_days:number})[]>("/leave/preview?" + params).then(result => {
+      if (active) setPreview(result);
+    }).catch(error => {if (active) setPreviewError(error.message);});
+    return () => {active = false;};
+  },[annual,draft]);
   const employeeId = kind.startsWith("employee:") ? Number(kind.split(":")[1]) : 0;
-  const [person,setPerson] = useState<Employee & {email:string;leave_days:number}>();
+  const [person,setPerson] = useState<Employee & {email:string}>();
   useEffect(() => {
     if (!employeeId) return;
     let active = true;
-    void api<Employee & {email:string;leave_days:number}>("/employees/" + employeeId + "/edit").then(data => {
+    void api<Employee & {email:string}>("/employees/" + employeeId + "/edit").then(data => {
       if (active) setPerson(data);
     }).catch(e => {if (active) setError(e.message);});
     return () => {active = false;};
@@ -36,7 +49,8 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
     try {
       if (request) {
         form.set("kind",kind);
-        await api(row ? "/requests/" + row.id + "/resubmit" : "/requests","POST",form);
+        await api(row ? "/requests/" + row.id + "/resubmit" : "/requests","POST",form,
+          annual ? leaveCommand(commandKey,row?.revision) : undefined);
       } else {
         const fields = Object.fromEntries(form);
         if (fields.manager_id === "") delete fields.manager_id;
@@ -68,7 +82,7 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
       if (String(form.get("start")) > String(form.get("end"))) {setError("Дата окончания должна быть позже или совпадать с датой начала.");return;}
       const file = form.get("file");
       if (file instanceof File && file.size > 10 * 1024 * 1024) {setError("Размер файла превышает 10 МБ.");return;}
-      setDraft(form);
+      setPreview(undefined);setPreviewError("");setCommandKey(crypto.randomUUID());setDraft(form);
     } else void save(form);
   }
   if (employeeId && !person) return <p role="status">{error || "Загрузка профиля…"}</p>;
@@ -76,7 +90,9 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
   return <>
     <form onSubmit={submit} hidden={!!draft}>
       {request && <>
-        {kind === "LEAVE" && <><p className="form-note">Остаток оплачиваемого отпуска в текущем году — <b>{user.leave_days} дн.</b></p><Field label="Тип отпуска"><select name="subtype" defaultValue={row?.subtype || "ANNUAL"}><option value="ANNUAL">{labels.ANNUAL}</option><option value="UNPAID">{labels.UNPAID}</option></select></Field></>}
+        {kind === "LEAVE" && <Field label="Тип отпуска"><select name="subtype" defaultValue={row?.subtype || "ANNUAL"}>
+          {["ANNUAL","UNPAID"].filter(type => !row || row.subtype === type).map(type => <option key={type} value={type}>{labels[type]}</option>)}
+        </select></Field>}
         <div className="form-grid"><Field label="Дата начала"><input name="start" type="date" defaultValue={row?.start || dateKey()} required/></Field><Field label="Дата окончания"><input name="end" type="date" defaultValue={row?.end || dateKey()} required/></Field></div>
         <Field label="Комментарий"><textarea name="comment" maxLength={4000}/></Field>
         {kind === "SICK" && <div className="upload"><UploadCloud size={28}/><Field label="Медицинский документ · PDF, JPG или PNG до 10 МБ"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required/></Field></div>}
@@ -85,8 +101,7 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
       {(employee || kind === "project") && <Field label="Отдел"><select name="department_id" defaultValue={person?.department_id || ""} required><option value="">Выберите отдел</option>{departmentOptions}</select></Field>}
       {employee && <><Field label="Email"><input name="email" type="email" defaultValue={person?.email} required/></Field>
         <div className="form-grid"><Field label="Должность"><input name="position" defaultValue={person?.position} maxLength={120} required/></Field><Field label="Роль"><select name="role" defaultValue={person?.role || "EMPLOYEE"}><option value="EMPLOYEE">Сотрудник</option><option value="MANAGER">Руководитель</option>{user.role === "DIRECTOR" && <option value="HR">HR-специалист</option>}</select></Field></div>
-        <Field label="Руководитель"><select name="manager_id" defaultValue={person?.manager_id || ""}><option value="">Без руководителя</option>{people.filter(p => p.id !== employeeId && ["DIRECTOR","MANAGER"].includes(p.role)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
-        <Field label="Годовой лимит отпуска"><input name="leave_days" type="number" min={0} max={365} defaultValue={person?.leave_days ?? 24} required/></Field></>}
+        <Field label="Руководитель"><select name="manager_id" defaultValue={person?.manager_id || ""}><option value="">Без руководителя</option>{people.filter(p => p.id !== employeeId && ["DIRECTOR","MANAGER"].includes(p.role)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field></>}
       {["project","task"].includes(kind) && <><Field label="Описание"><textarea name="description" maxLength={4000}/></Field><Field label="Срок"><input name="deadline" type="date" required/></Field></>}
       {kind === "task" && <><Field label="Проект"><select name="project_id" required><option value="">Выберите проект</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
         <Field label="Исполнитель"><select name="user_id" required><option value="">Выберите исполнителя</option>{employeeOptions}</select></Field><Field label="Приоритет"><select name="priority" defaultValue="MEDIUM">{["LOW","MEDIUM","HIGH"].map(p => <option key={p} value={p}>{labels[p]}</option>)}</select></Field></>}
@@ -104,7 +119,10 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
     </form>
     {draft && <div className="review"><h3>Проверьте заявление</h3><p>{dateText(String(draft.get("start")))} — {dateText(String(draft.get("end")))}</p>
       {kind === "LEAVE" ? <p>{labels[String(draft.get("subtype"))]}</p> : <p>{(draft.get("file") as File).name}</p>}
+      {annual && (preview ? <ul>{preview.map(period => <li key={period.year}>
+        {period.year} · {period.requested_days} дн. · {period.remaining === null ? "лимит недоступен" : "остаток " + period.remaining + " дн."}
+      </li>)}</ul> : <p role={previewError ? "alert" : "status"}>{previewError || "Проверка остатка…"}</p>)}
       {draft.get("comment") && <p>{String(draft.get("comment"))}</p>}{error && <p className="error" role="alert">{error}</p>}
-      <div className="form-actions"><button disabled={pending} onClick={() => setDraft(undefined)}>Назад</button><button className="primary" disabled={pending} onClick={() => save(draft)}>Отправить заявление</button></div></div>}
+      <div className="form-actions"><button disabled={pending} onClick={() => setDraft(undefined)}>Назад</button><button className="primary" disabled={pending || (annual && !preview)} onClick={() => save(draft)}>Отправить заявление</button></div></div>}
   </>;
 }

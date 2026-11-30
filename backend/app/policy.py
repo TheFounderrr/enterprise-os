@@ -31,6 +31,7 @@ PERMISSIONS = {
     "requests.submit": ROLES,
     "requests.resubmit": ROLES,
     "requests.decide": frozenset((HR,)),
+    "leave.entitlements.establish": frozenset((HR,)),
     "documents.download": ROLES,
     "security.audit.read": frozenset((DIRECTOR,)),
     "schedule.read": ROLES,
@@ -125,9 +126,10 @@ def history_events(user, subject):
     )
 
 
-def read(db, query, model, key, *, lock=False):
+def read(db, query, model, key, *, lock=False, no_key_update=False):
     query = query.where(model.id == key)
-    item = db.scalar(query.with_for_update().execution_options(populate_existing=True) if lock else query)
+    item = db.scalar(query.with_for_update(key_share=no_key_update).execution_options(populate_existing=True)
+                     if lock else query)
     if item is None:
         raise HTTPException(404, "Запись не найдена")
     return item

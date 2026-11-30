@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, UniqueConstraint, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -17,6 +17,12 @@ class Company(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160), unique=True)
     demo: Mapped[bool] = mapped_column(default=False)
+
+
+class LeaveSettings(Base):
+    __tablename__ = "leave_settings"
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    timezone: Mapped[str] = mapped_column(String(64))
 
 
 class Tenant:
@@ -121,6 +127,8 @@ class Request(Tenant, Base):
     __tablename__ = "requests"
     __table_args__ = (
         UniqueConstraint("company_id", "id", name="uq_requests_company_id_id"),
+        UniqueConstraint("company_id", "id", "user_id", name="uq_requests_company_id_user"),
+        Index("ix_requests_review_queue", "company_id", "kind", "subtype", "status", "id"),
         ForeignKeyConstraint(["company_id", "user_id"], ["users.company_id", "users.id"],
                              name="fk_requests_company_user"),
     )
@@ -131,6 +139,69 @@ class Request(Tenant, Base):
     end: Mapped[str] = mapped_column(String(10))
     comment: Mapped[str] = mapped_column(default="")
     status: Mapped[str] = mapped_column(String(15), default="PENDING")
+    revision: Mapped[int] = mapped_column(server_default="1")
+    leave_quarantine: Mapped[str | None] = mapped_column(String(24))
+
+
+class LeaveEntitlement(Base):
+    __tablename__ = "leave_entitlements"
+    __table_args__ = (
+        ForeignKeyConstraint(["company_id", "user_id"], ["users.company_id", "users.id"]),
+        CheckConstraint("days IS NULL OR days BETWEEN 0 AND 366", name="ck_leave_entitlement_days"),
+        CheckConstraint("year BETWEEN 1 AND 9999", name="ck_leave_entitlement_year"),
+    )
+    company_id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(primary_key=True)
+    year: Mapped[int] = mapped_column(primary_key=True)
+    days: Mapped[int | None]
+    quarantined: Mapped[bool] = mapped_column(server_default=false())
+
+
+class LeaveUsage(Base):
+    __tablename__ = "leave_usage"
+    __table_args__ = (
+        ForeignKeyConstraint(["company_id", "request_id", "user_id"], ["requests.company_id", "requests.id", "requests.user_id"]),
+        ForeignKeyConstraint(["company_id", "user_id", "year"], ["leave_entitlements.company_id", "leave_entitlements.user_id", "leave_entitlements.year"]),
+        CheckConstraint("days BETWEEN 1 AND 366", name="ck_leave_usage_days"),
+        Index("ix_leave_usage_period", "company_id", "user_id", "year"),
+    )
+    company_id: Mapped[int] = mapped_column(primary_key=True)
+    request_id: Mapped[int] = mapped_column(primary_key=True)
+    year: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int]
+    days: Mapped[int]
+
+
+class LeaveReview(Tenant, Base):
+    __tablename__ = "leave_reviews"
+    __table_args__ = (
+        ForeignKeyConstraint(["company_id", "request_id"], ["requests.company_id", "requests.id"]),
+        ForeignKeyConstraint(["company_id", "reviewer_id"], ["users.company_id", "users.id"]),
+        UniqueConstraint("company_id", "request_id", "revision"),
+        CheckConstraint("outcome IN ('APPROVED', 'RETURNED', 'REJECTED')", name="ck_leave_review_outcome"),
+    )
+    request_id: Mapped[int]
+    reviewer_id: Mapped[int]
+    revision: Mapped[int]
+    start: Mapped[str] = mapped_column(String(10))
+    end: Mapped[str] = mapped_column(String(10))
+    outcome: Mapped[str] = mapped_column(String(15))
+    reason: Mapped[str]
+
+
+class LeaveCommand(Base):
+    __tablename__ = "leave_commands"
+    __table_args__ = (
+        ForeignKeyConstraint(["company_id", "actor_id"], ["users.company_id", "users.id"]),
+        ForeignKeyConstraint(["company_id", "request_id"], ["requests.company_id", "requests.id"]),
+    )
+    company_id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int] = mapped_column(primary_key=True)
+    operation: Mapped[str] = mapped_column(String(12), primary_key=True)
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    request_id: Mapped[int]
+    response: Mapped[dict] = mapped_column(JSON)
 
 
 class Document(Tenant, Base):

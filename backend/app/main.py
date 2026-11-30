@@ -1,21 +1,22 @@
 from datetime import date, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Path, Query, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
-from . import auth, documents, health, schemas as s
+from . import annual_leave, auth, documents, health, schemas as s
 from .config import database, security
 from .http_security import HttpSecurity
 from .identity import cancel_invitation, deliver_invitation, issue_invitation, revoke_identity_tokens
 from .models import Company, Department, Document, DocumentContent, Event, Notification, Project, Request, SecurityEvent, Shift, Task, User
 from .policy import DIRECTOR, EMPLOYEE, HR, MANAGER, TenantContext, audit, employee_target, notify, people, read, scoped, visible
 from .security_audit import Action, Outcome, record_event
-from .services import absence, dashboard, employee, history, project_info, projects_with_stats, record, remaining, span_days, staff_status, task, today
+from .services import absence, dashboard, employee, history, project_info, projects_with_stats, record, staff_status, task, today
 
 app = FastAPI(
     title="Enterprise OS Professional Edition", version="0.4.0", debug=False,
@@ -28,6 +29,8 @@ app.add_middleware(HttpSecurity, settings=security)
 api = APIRouter()
 DB = Annotated[Session, Depends(database)]
 Actor = Annotated[TenantContext, Depends(auth.current)]
+CommandKey = Annotated[str | None, Header(alias="Idempotency-Key", max_length=100)]
+RequestRevision = Annotated[int | None, Header(alias="X-Request-Revision", ge=1, le=2147483647)]
 
 
 @app.exception_handler(IntegrityError)
@@ -56,8 +59,9 @@ def me(db: DB, user: Actor):
     company = db.get(Company, user.company_id)
     account = user.account
     manager = db.scalar(scoped(User, user).where(User.id == account.manager_id))
+    year = annual_leave.current_year(db, user)
     return {**employee(account), "email": account.email, "phone": account.phone,
-            "leave_days": remaining(db, user, account),
+            "leave_days": annual_leave.balance(db, user, user.id, year)["remaining"] if year is not None else None,
             "company": company.name, "demo": company.demo, "manager": manager.name if manager else None}
 
 
@@ -141,7 +145,8 @@ def update_employee(key: int, data: s.EmployeeInput, db: DB, user: Actor):
             raise HTTPException(422, "Проверьте подчинённость")
         visited.add(ancestor)
         ancestor = read(db, scoped(User, user), User, ancestor).manager_id
-    for field, value in data.model_dump(exclude={"email"}).items():
+    excluded = {"email"} if "leave_days" in data.model_fields_set else {"email", "leave_days"}
+    for field, value in data.model_dump(exclude=excluded).items():
         setattr(item, field, value)
     item.email = data.email.lower()
     if identity_changed:
@@ -261,8 +266,41 @@ def comment(key: int, data: s.Message, db: DB, user: Actor):
     return {"ok": True}
 
 
-def request_row(row):
-    return record(row, "user_id", "kind", "subtype", "start", "end", "status")
+request_row = annual_leave.request_row
+
+
+@api.get("/leave/balance", dependencies=[auth.guard("requests.read")])
+def leave_balance(db: DB, user: Actor, year: Annotated[int | None, Query(ge=1, le=9999)] = None):
+    period = year if year is not None else annual_leave.current_year(db, user)
+    if period is None:
+        raise HTTPException(503, "Company leave timezone requires correction")
+    return annual_leave.balance(db, user, user.id, period)
+
+
+@api.get("/leave/preview", dependencies=[auth.guard("requests.submit")])
+def leave_preview(db: DB, user: Actor, start: date, end: date):
+    return annual_leave.preview(db, user, user.id, start, end)
+
+
+@api.post("/employees/{key}/leave-entitlements/{year}", status_code=201,
+          dependencies=[auth.guard("leave.entitlements.establish")])
+def establish_entitlement(key: Annotated[int, Path(ge=1, le=2147483647)],
+                          year: Annotated[int, Path(ge=1, le=9999)],
+                          data: s.LeaveEntitlementInput, db: DB, user: Actor):
+    return annual_leave.establish(db, user, key, year, data.days, data.reason)
+
+
+@api.get("/leave/review-queue", dependencies=[auth.guard("requests.decide")])
+def leave_review_queue(db: DB, user: Actor,
+                       before: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
+                       limit: Annotated[int, Query(ge=1, le=100)] = 25):
+    query = visible(Request, user).where(Request.kind == "LEAVE", Request.subtype == "ANNUAL",
+                                         Request.status == "PENDING", Request.user_id != user.id)
+    if before is not None:
+        query = query.where(Request.id < before)
+    rows = list(db.scalars(query.order_by(Request.id.desc()).limit(limit + 1)))
+    return {"items": [request_row(row) for row in rows[:limit]],
+            "next_cursor": rows[limit - 1].id if len(rows) > limit else None}
 
 
 @api.get("/requests", dependencies=[auth.guard("requests.read")])
@@ -270,19 +308,24 @@ def requests(db: DB, user: Actor):
     return [request_row(row) for row in db.scalars(visible(Request, user).order_by(Request.id.desc()))]
 
 
-async def save_request(db, user, kind, start, end, subtype, comment, file, key=None):
+async def save_request(db, user, kind, start, end, subtype, comment, file, key=None, *,
+                       expected=None, command_key=None):
     if security.production and (kind == "SICK" or file is not None):
         record_event(db, Action.DOCUMENT_UPLOAD, user, outcome=Outcome.DENIED)
         db.commit()
         raise HTTPException(403, "Medical uploads are disabled in production")
-    applicant = read(db, scoped(User, user), User, user.id, lock=True)
+    if annual_leave.annual(kind, subtype) and file is None:
+        return await run_in_threadpool(annual_leave.submit, db, user, start, end, comment,
+                                       request_id=key, expected=expected, key=command_key)
+    await run_in_threadpool(read, db, scoped(User, user), User, user.id, lock=True, no_key_update=True)
     if end < start or (end - start).days > 365:
         raise HTTPException(422, "Проверьте даты заявления")
-    if kind == "LEAVE" and subtype == "ANNUAL" and span_days(start, end) > remaining(db, user, applicant):
-        raise HTTPException(422, "Недостаточно дней отпуска")
     row = None
     if key:
         row = read(db, visible(Request, user).where(Request.user_id == user.id), Request, key, lock=True)
+        annual_leave.verify_revision(row, expected)
+        if annual_leave.annual(row.kind, row.subtype):
+            raise HTTPException(409, "Annual leave request type cannot change")
         if row.status != "RETURNED" or row.kind != kind:
             raise HTTPException(409, "Редактировать можно заявление, возвращённое на исправление")
     query = scoped(Request, user).where(Request.user_id == user.id, Request.status.in_(["PENDING", "APPROVED"]),
@@ -306,6 +349,7 @@ async def save_request(db, user, kind, start, end, subtype, comment, file, key=N
     if row:
         for field, value in values.items():
             setattr(row, field, value)
+        row.revision += 1
         audit(db, user, "request", row.id, "RESUBMITTED")
     else:
         row = insert(db, user, Request, "request", dict(user_id=user.id, kind=kind, **values))
@@ -324,16 +368,19 @@ async def save_request(db, user, kind, start, end, subtype, comment, file, key=N
 async def submit(db: DB, user: Actor, kind: Annotated[Literal["LEAVE", "SICK"], Form()],
                  start: Annotated[date, Form()], end: Annotated[date, Form()],
                  subtype: Annotated[Literal["ANNUAL", "UNPAID"], Form()] = "ANNUAL",
-                 comment: Annotated[str, Form(max_length=4000)] = "", file: UploadFile | None = File(None)):
-    return await save_request(db, user, kind, start, end, subtype, comment, file)
+                 comment: Annotated[str, Form(max_length=4000)] = "", file: UploadFile | None = File(None),
+                 command_key: CommandKey = None):
+    return await save_request(db, user, kind, start, end, subtype, comment, file, command_key=command_key)
 
 
 @api.post("/requests/{key}/resubmit", dependencies=[auth.guard("requests.resubmit")])
 async def resubmit(key: int, db: DB, user: Actor, kind: Annotated[Literal["LEAVE", "SICK"], Form()],
                    start: Annotated[date, Form()], end: Annotated[date, Form()],
                    subtype: Annotated[Literal["ANNUAL", "UNPAID"], Form()] = "ANNUAL",
-                   comment: Annotated[str, Form(max_length=4000)] = "", file: UploadFile | None = File(None)):
-    return await save_request(db, user, kind, start, end, subtype, comment, file, key)
+                   comment: Annotated[str, Form(max_length=4000)] = "", file: UploadFile | None = File(None),
+                   command_key: CommandKey = None, expected: RequestRevision = None):
+    return await save_request(db, user, kind, start, end, subtype, comment, file, key,
+                              expected=expected, command_key=command_key)
 
 
 @api.get("/requests/{key}", dependencies=[auth.guard("requests.read")])
@@ -341,7 +388,10 @@ def request_detail(key: int, db: DB, user: Actor):
     row = read(db, visible(Request, user), Request, key)
     state = db.scalar(documents.document_query(user, key).with_only_columns(Document.state))
     return {**request_row(row), "comment": row.comment, "document": state == "AVAILABLE",
-            "document_state": state, "history": history(db, user, row)}
+            "document_state": state, "history": history(db, user, row),
+            "reviews": annual_leave.reviews(db, user, row),
+            "reviewer_required": row.status == "PENDING" and annual_leave.annual(row.kind, row.subtype)
+            and not annual_leave.has_reviewer(db, user, row.user_id)}
 
 
 @api.get("/requests/{key}/document", dependencies=[auth.guard("documents.download")])
@@ -378,21 +428,25 @@ def audit_log(db: DB, user: Actor, before: Annotated[int | None, Query(gt=0, le=
 
 
 @api.post("/requests/{key}/decision", dependencies=[auth.guard("requests.decide")])
-def decide(key: int, data: s.Decision, db: DB, user: Actor):
+def decide(key: int, data: s.Decision, db: DB, user: Actor,
+           command_key: CommandKey = None, expected: RequestRevision = None):
     row = read(db, visible(Request, user), Request, key)
-    applicant = read(db, scoped(User, user), User, row.user_id, lock=True)
+    read(db, scoped(User, user), User, row.user_id, lock=True, no_key_update=True)
     row = read(db, visible(Request, user), Request, key, lock=True)
     db.refresh(row)
+    if annual_leave.annual(row.kind, row.subtype):
+        return annual_leave.decide(db, user, row, data.status, data.reason, expected=expected, key=command_key)
+    annual_leave.verify_revision(row, expected)
     if row.user_id == user.id:
         raise HTTPException(403, "Собственное заявление рассматривает другой специалист")
     if row.status != "PENDING":
         raise HTTPException(409, "Решение по заявлению уже принято")
     if data.status != "APPROVED" and not data.reason.strip():
         raise HTTPException(422, "Укажите причину решения")
-    if data.status == "APPROVED" and row.kind == "LEAVE" and row.subtype == "ANNUAL":
-        if span_days(date.fromisoformat(row.start), date.fromisoformat(row.end)) > remaining(db, user, applicant):
-            raise HTTPException(409, "Недостаточно дней отпуска")
+    if data.status == "APPROVED":
+        annual_leave.check_approved_overlap(db, user, row)
     row.status = data.status
+    row.revision += 1
     audit(db, user, "request", key, data.status, reason=data.reason)
     notify(db, user, row.user_id, {"APPROVED": "Заявление одобрено", "REJECTED": "Заявление отклонено",
                                  "RETURNED": "Заявление возвращено на исправление"}[data.status])

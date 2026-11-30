@@ -75,6 +75,11 @@ class Decision(BaseModel):
     reason: Description = ""
 
 
+class LeaveEntitlementInput(BaseModel):
+    days: Annotated[int, Field(strict=True, ge=0, le=366)]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
+
+
 class ShiftInput(BaseModel):
     user_id: int
     day: date

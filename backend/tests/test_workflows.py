@@ -11,7 +11,7 @@ from app import documents, health
 from app.auth import digest, hasher, issue
 from app.config import database
 from app.main import app
-from app.models import Base, Company, Department, Document, DocumentContent, Project, Request, SecurityEvent, Session, User, now
+from app.models import Base, Company, Department, Document, DocumentContent, LeaveEntitlement, LeaveSettings, Project, Request, SecurityEvent, Session, User, now
 from app.security_retention import expire_documents
 from app.services import today
 from sqlalchemy import create_engine, event, select
@@ -53,6 +53,8 @@ def workspace(tmp_path_factory):
             db.add(user)
             db.flush()
             ids[login] = user.id
+            for year in (today().year, today().year + 1):
+                db.add(LeaveEntitlement(company_id=company.id, user_id=user.id, year=year, days=24))
         project = Project(company_id=a.id, name="Project", description="", department_id=dept.id,
                           deadline=(today() + timedelta(days=10)).isoformat())
         db.add(project)
@@ -191,12 +193,38 @@ def test_request_workflow_and_private_documents(workspace, monkeypatch):
     assert result.status_code == 201, result.text
     key = result.json()["id"]
     assert manager.post(f"/api/requests/{key}/decision", json={"status":"APPROVED"}).status_code == 403
-    assert hr.post(f"/api/requests/{key}/decision", json={"status":"RETURNED"}).status_code == 422
-    assert hr.post(f"/api/requests/{key}/decision", json={"status":"RETURNED","reason":"Проверьте даты"}).status_code == 200
-    assert staff.post(f"/api/requests/{key}/resubmit", data=data).status_code == 200
-    assert hr.post(f"/api/requests/{key}/decision", json={"status":"APPROVED"}).status_code == 200
+    assert hr.post(f"/api/requests/{key}/decision", json={"status":"APPROVED"}).status_code == 409
+    assert hr.post(f"/api/requests/{key}/decision", json={"status":"RETURNED"},
+                   headers={"X-Request-Revision": "1"}).status_code == 422
+    assert hr.post(f"/api/requests/{key}/decision", json={"status":"RETURNED","reason":"Проверьте даты"},
+                   headers={"X-Request-Revision": "1"}).status_code == 200
+    assert staff.post(f"/api/requests/{key}/resubmit", data=data,
+                      headers={"X-Request-Revision": "2"}).status_code == 200
+    assert hr.post(f"/api/requests/{key}/decision", json={"status":"APPROVED"},
+                   headers={"X-Request-Revision": "3"}).status_code == 200
     assert staff.get(f"/api/requests/{key}").json()["status"] == "APPROVED"
     assert staff.get("/api/me").json()["leave_days"] == 22
+    ids, sessions = workspace
+    with sessions.begin() as db:
+        applicant = db.get(User, ids["staff"])
+        conflicting = Request(company_id=applicant.company_id, user_id=applicant.id, kind="LEAVE",
+                              subtype="UNPAID", start=data["start"], end=data["end"])
+        db.add(conflicting)
+        db.flush()
+        conflict_id = conflicting.id
+    assert hr.post(f"/api/requests/{conflict_id}/decision", json={"status":"APPROVED"}).status_code == 409
+    assert hr.post(f"/api/requests/{conflict_id}/decision",
+                   json={"status":"REJECTED","reason":"Overlapping approved leave"}).status_code == 200
+    reviews = staff.get(f"/api/requests/{key}").json()["reviews"]
+    assert [review["outcome"] for review in reviews] == ["RETURNED", "APPROVED"]
+    assert reviews[0]["reason"] == "Проверьте даты"
+    for account in ("manager", "director", "other"):
+        outsider = client(account)
+        assert outsider.get(f"/api/requests/{key}").status_code == 404
+        if account != "other":
+            assert outsider.get("/api/leave/review-queue").status_code == 403
+        else:
+            assert outsider.get("/api/leave/review-queue").json()["items"] == []
     sick = {"kind":"SICK", "start":(day+timedelta(days=3)).isoformat(), "end":(day+timedelta(days=4)).isoformat()}
     invalid = staff.post("/api/requests", data=sick, files={"file":("bad.pdf",b"<html>","application/pdf")})
     assert invalid.status_code == 415
@@ -214,6 +242,53 @@ def test_request_workflow_and_private_documents(workspace, monkeypatch):
     assert hr.post(f"/api/requests/{sick_id}/decision", json={"status":"APPROVED"}).status_code == 200
     calendar = manager.get("/api/schedule", params={"start":sick["start"],"end":sick["end"]}).json()
     assert len(calendar["absences"]) == 1 and "kind" not in calendar["absences"][0]
+
+
+def test_invalid_leave_timezone_does_not_break_workspace(workspace):
+    ids, sessions = workspace
+    staff = client("staff")
+    with sessions.begin() as db:
+        company_id = db.get(User, ids["staff"]).company_id
+        db.add(LeaveSettings(company_id=company_id, timezone="Invalid/Zone"))
+    try:
+        profile = staff.get("/api/me")
+        assert profile.status_code == 200 and profile.json()["leave_days"] is None
+        assert staff.get("/api/leave/balance").status_code == 503
+        assert staff.get(f"/api/leave/balance?year={today().year}").status_code == 200
+    finally:
+        with sessions.begin() as db:
+            db.delete(db.get(LeaveSettings, company_id))
+
+
+def test_entitlement_administration_and_single_hr(workspace):
+    ids, sessions = workspace
+    year = today().year + 2
+    endpoint = f"/api/employees/{ids['staff']}/leave-entitlements/{year}"
+    payload = {"days": 8, "reason": "Synthetic pilot entitlement evidence"}
+    for role in ("staff", "director", "manager"):
+        assert client(role).post(endpoint, json=payload).status_code == 403
+    assert client("other").post(endpoint, json=payload).status_code == 404
+    hr = client("hr")
+    assert hr.post(f"/api/employees/{ids['hr']}/leave-entitlements/{year}", json=payload).status_code == 403
+    assert hr.post(endpoint, json={**payload, "reason": "   "}).status_code == 422
+    result = hr.post(endpoint, json=payload)
+    assert result.status_code == 201
+    assert result.json()["remaining"] == 8
+    assert hr.post(endpoint, json=payload).status_code == 409
+    assert client("staff").get(f"/api/leave/balance?year={year}").json()["remaining"] == 8
+    with sessions() as db:
+        event = db.scalar(select(SecurityEvent).where(SecurityEvent.event_type == "LEAVE_ENTITLEMENT_ESTABLISHED"))
+        assert event.actor_id == ids["hr"] and event.resource_id == ids["staff"]
+    assert payload["reason"] not in client("director").get("/api/security/audit").text
+    day = today().isoformat()
+    response = hr.post("/api/requests", data={"kind": "LEAVE", "start": day, "end": day})
+    assert response.status_code == 201
+    key = response.json()["id"]
+    detail = hr.get(f"/api/requests/{key}").json()
+    assert detail["reviewer_required"]
+    assert key not in {row["id"] for row in hr.get("/api/leave/review-queue").json()["items"]}
+    assert hr.post(f"/api/requests/{key}/decision", json={"status": "APPROVED"},
+                   headers={"X-Request-Revision": "1"}).status_code == 403
 
 
 def test_role_overviews_use_visible_records(workspace):

@@ -80,6 +80,90 @@ test("employee submits leave and HR approves it", async ({page, browser}, info) 
   await expect(page.getByText("Одобрено",{exact:true}).first()).toBeVisible();
 });
 
+test("annual leave spans two entitlements and keeps review history private", async ({page, browser}, info) => {
+  await signIn(page,info.project.name === "desktop" ? "director" : "manager");
+  const balance = await (await page.request.get("/api/leave/balance")).json();
+  const applicant = await (await page.request.get("/api/me")).json();
+  const start = balance.year + "-12-31", end = (balance.year + 1) + "-01-01";
+  const nextBefore = await (await page.request.get("/api/leave/balance?year=" + (balance.year + 1))).json();
+  await page.goto("/requests");
+  await page.getByLabel("Год",{exact:true}).fill(String(balance.year + 1));
+  await page.getByRole("button",{name:"Показать остаток"}).click();
+  await expect(page.getByText((balance.year + 1) + " · Остаток: " + nextBefore.remaining + " дн.")).toBeVisible();
+
+  await page.getByRole("button",{name:"Подать отпуск"}).click();
+  await page.getByLabel("Дата начала").fill(start);
+  await page.getByLabel("Дата окончания").fill(end);
+  await page.getByRole("button",{name:"Продолжить",exact:true}).click();
+  await expect(page.getByText(new RegExp(balance.year + " · 1 дн."))).toBeVisible();
+  await expect(page.getByText(new RegExp((balance.year + 1) + " · 1 дн."))).toBeVisible();
+  const submitted = page.waitForResponse(r => r.url().endsWith("/api/requests") && r.request().method() === "POST");
+  await page.getByRole("button",{name:"Отправить заявление",exact:true}).click();
+  const submission = await submitted;
+  expect(submission.status()).toBe(201);
+  const {id} = await submission.json();
+  const hr = await browser.newPage({baseURL:info.project.use.baseURL});
+  try {
+    await signIn(hr,"hr");
+    await hr.goto("/employees/" + applicant.id);
+    await hr.getByLabel("Год действия").fill(String(balance.year + 2));
+    await hr.getByLabel("Календарные дни").fill("10");
+    await hr.getByLabel("Основание").fill("Согласованный лимит пилота");
+    await hr.getByRole("button",{name:"Установить лимит",exact:true}).click();
+    await expect(hr.getByText((balance.year + 2) + " · установлен лимит 10 дн.")).toBeVisible();
+    await hr.goto("/requests");
+    const queue = hr.getByRole("heading",{name:"Очередь согласования отпусков"}).locator("..").locator("..");
+    await queue.locator('a[href="/requests/' + id + '"]').click();
+    await hr.getByRole("combobox",{name:/Решение/}).selectOption("RETURNED");
+    const privateReason = "Уточните даты отпуска";
+    await hr.getByLabel("Причина решения").fill(privateReason);
+    await hr.getByRole("button",{name:"Сохранить решение"}).click();
+    await expect(hr.getByText("На исправлении",{exact:true}).first()).toBeVisible();
+    await page.goto("/requests/" + id);
+    await expect(page.getByText(privateReason)).toBeVisible();
+    await page.getByRole("button",{name:"Исправить заявление"}).click();
+    await page.getByRole("button",{name:"Продолжить",exact:true}).click();
+    await page.getByRole("button",{name:"Отправить заявление",exact:true}).click();
+    await expect(page.getByText("На согласовании",{exact:true}).first()).toBeVisible();
+    await hr.reload();
+    await hr.getByRole("button",{name:"Сохранить решение"}).click();
+    await expect(hr.getByText("Одобрено",{exact:true}).first()).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Одобрено",{exact:true}).first()).toBeVisible();
+    await page.getByRole("button",{name:/^Уведомления/}).click();
+    await expect(page.getByRole("button",{name:/Заявление одобрено/})).toBeVisible();
+    const schedule = await (await page.request.get("/api/schedule?start=" + start + "&end=" + end)).json();
+    expect(schedule.absences).toContainEqual(expect.objectContaining({id,start,end}));
+    expect(JSON.stringify(schedule)).not.toContain(privateReason);
+    for (const [year, before] of [[balance.year,balance],[balance.year + 1,nextBefore]]) {
+      const after = await (await page.request.get("/api/leave/balance?year=" + year)).json();
+      expect(after.remaining).toBe(before.remaining - 1);
+    }
+    await page.goto("/requests");
+    await page.getByRole("button",{name:"Подать отпуск"}).click();
+    const rejectionDay = (balance.year + 1) + "-01-03";
+    await page.getByLabel("Дата начала").fill(rejectionDay);
+    await page.getByLabel("Дата окончания").fill(rejectionDay);
+    await page.getByRole("button",{name:"Продолжить",exact:true}).click();
+    const rejectedSubmission = page.waitForResponse(r => r.url().endsWith("/api/requests") && r.request().method() === "POST");
+    await page.getByRole("button",{name:"Отправить заявление",exact:true}).click();
+    const rejectedResponse = await rejectedSubmission;
+    expect(rejectedResponse.status()).toBe(201);
+    const {id:rejectedId} = await rejectedResponse.json();
+    await hr.goto("/requests/" + rejectedId);
+    await hr.getByRole("combobox",{name:/Решение/}).selectOption("REJECTED");
+    await hr.getByLabel("Причина решения").fill("Согласуйте другой период");
+    await hr.getByRole("button",{name:"Сохранить решение"}).click();
+    await expect(hr.getByText("Отклонено",{exact:true}).first()).toBeVisible();
+    await page.goto("/requests/" + rejectedId);
+    await expect(page.getByText("Отклонено",{exact:true}).first()).toBeVisible();
+    const afterRejection = await (await page.request.get("/api/leave/balance?year=" + (balance.year + 1))).json();
+    expect(afterRejection.remaining).toBe(nextBefore.remaining - 1);
+  } finally {
+    await hr.close();
+  }
+});
+
 function syntheticPdf() {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
