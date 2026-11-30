@@ -139,23 +139,26 @@ jobs:
           PYTHONPATH=backend python scripts/ci/clamav_smoke.py
       - name: Test the production Next.js build with a disposable database
         run: |
-          export DEMO_PASSWORD="$(openssl rand -hex 24)"
+          DEMO_PASSWORD="$(openssl rand -hex 24)"
+          export DEMO_PASSWORD
           printf '::add-mask::%s\n' "$DEMO_PASSWORD"
           pids=()
-          cleanup() {
+          trap '
             if (( ${#pids[@]} )); then
               kill "${pids[@]}" 2>/dev/null || true
               wait "${pids[@]}" 2>/dev/null || true
             fi
-          }
-          trap cleanup EXIT
-          pushd backend
+          ' EXIT
+          trap 'exit 129' HUP
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          pushd backend || exit
           python -m alembic upgrade head
           python -m app.seed
           python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log >"$RUNNER_TEMP/enterprise-api.log" 2>&1 &
           pids+=("$!")
-          popd
-          pushd frontend
+          popd || exit
+          pushd frontend || exit
           node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 >"$RUNNER_TEMP/enterprise-web.log" 2>&1 &
           pids+=("$!")
           curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 --max-time 3 "$E2E_URL/api/health/ready"
