@@ -1,5 +1,5 @@
 export type Role = "DIRECTOR" | "HR" | "MANAGER" | "EMPLOYEE";
-export type Employee = { id: number; name: string; role: Role; department_id: number; manager_id: number | null; position: string; working_status?: string };
+export type Employee = { id: number; name: string; role: Role; department_id: number; manager_id: number | null; position: string; status: "INVITED" | "ACTIVE" | "DEACTIVATED"; working_status?: string };
 export type User = Employee & { email: string; phone: string; leave_days: number; company: string; demo: boolean; manager: string | null };
 export type Department = { id: number; name: string };
 export type Project = { id: number; name: string; description: string; deadline: string; progress: number; status: string; department_id: number; task_count: number; overdue_count: number; assignee_ids: number[] };
@@ -38,10 +38,29 @@ export function offset(day: string, count: number) {
 export function dateText(day: string) {
   return new Intl.DateTimeFormat("ru-RU", {day:"numeric", month:"short", timeZone:"UTC"}).format(new Date(day.slice(0,10) + "T12:00:00Z"));
 }
+let pendingCsrf: Promise<string> | undefined;
+
+function csrfToken() {
+  pendingCsrf ??= fetch("/api/auth/csrf", {
+    cache: "no-store",
+    headers: { "X-CSRF-Bootstrap": "1" },
+  }).then(async (response) => {
+    if (!response.ok) throw new Error("Не удалось подготовить защищённый запрос.");
+    const { token } = await response.json();
+    return token as string;
+  }).finally(() => { pendingCsrf = undefined; });
+  return pendingCsrf;
+}
+
 export async function api<T>(path: string, method = "GET", data?: object) {
   const form = data instanceof FormData;
+  const headers = new Headers();
+  if (data && !form) headers.set("Content-Type", "application/json");
+  if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) {
+    headers.set("X-CSRF-Token", await csrfToken());
+  }
   const response = await fetch("/api" + path, {
-    method, cache:"no-store", headers: data && !form ? {"Content-Type":"application/json"} : undefined,
+    method, cache:"no-store", headers,
     body: form ? data : data ? JSON.stringify(data) : undefined,
   });
   if (response.status === 401 && path !== "/auth/login" && path !== "/me") window.dispatchEvent(new Event("session-expired"));

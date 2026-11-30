@@ -1,0 +1,42 @@
+rules:
+  - id: enterprise-python-dynamic-code
+    languages: [python]
+    severity: ERROR
+    message: Dynamic code execution requires security review.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: os.system(...)
+      - pattern: subprocess.$METHOD(..., shell=True, ...)
+  - id: enterprise-python-unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: Use a safe serialization format and parser.
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.load(..., Loader=yaml.UnsafeLoader, ...)
+  - id: enterprise-python-disabled-tls-verification
+    languages: [python]
+    severity: ERROR
+    message: Keep TLS certificate verification enabled.
+    pattern-either:
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)
+  - id: enterprise-frontend-unsafe-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Render content as text or through React.
+    pattern-either:
+      - pattern: <$TAG ... dangerouslySetInnerHTML={$VALUE} ... />
+      - pattern: $ELEMENT.innerHTML = $VALUE
+      - pattern: document.write(...)
+  - id: enterprise-frontend-dynamic-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Dynamic code execution requires security review.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)

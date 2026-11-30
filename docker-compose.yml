@@ -1,8 +1,9 @@
 x-backend: &backend
-  image: enterprise-os-backend:0.3
+  image: enterprise-os-backend:0.4.0
   build: ./backend
   environment:
     POSTGRES_HOST: db
+    APP_ENV: ${APP_ENV:-development}
     POSTGRES_DB: ${POSTGRES_DB:-enterprise}
     POSTGRES_USER: ${POSTGRES_USER:-enterprise}
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}

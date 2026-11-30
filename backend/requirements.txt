@@ -8,6 +8,8 @@ python-dotenv==1.2.4
 python-multipart==0.0.34
 pydantic[email]==2.11.10
 tzdata==2026.6
+pypdf==7.2.0
+Pillow==13.0.0
 
 # Transitive dependencies resolved for Python 3.12.
 annotated-doc==0.0.7

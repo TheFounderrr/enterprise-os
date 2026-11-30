@@ -151,7 +151,7 @@ try {
     $logs = Join-Path $local 'logs'
     New-Item -ItemType Directory -Force $logs | Out-Null
     $env:BACKEND_URL = 'http://127.0.0.1:8000'
-    $api = Start-Process -FilePath $python -ArgumentList '-m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log' -WorkingDirectory $backend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'backend.out.log') -RedirectStandardError (Join-Path $logs 'backend.err.log') -PassThru
+    $api = Start-Process -FilePath $python -ArgumentList '-m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log' -WorkingDirectory $backend -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'backend.out.log') -RedirectStandardError (Join-Path $logs 'backend.err.log') -PassThru
     $state.backend = ProcessRecord $api
     SaveState
     WaitForHttp $apiHealth $state.backend 'backend'

@@ -10,6 +10,8 @@ from .services import today
 
 
 def main():
+    if os.getenv("APP_ENV") not in ("development", "test"):
+        raise SystemExit("Demo seed requires APP_ENV=development or APP_ENV=test.")
     password = os.environ.get("DEMO_PASSWORD", "")
     if len(password) < 12:
         raise SystemExit("Set DEMO_PASSWORD to a local password with at least 12 characters.")

@@ -3,10 +3,9 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select
-from fastapi import HTTPException
 
 from .models import Department, Event, Project, Request, Shift, Task, User, now
-from .policy import DIRECTOR, HR, MANAGER, scoped, visible, people
+from .policy import DIRECTOR, HR, MANAGER, history_events, scoped, visible, people
 
 
 def today():
@@ -18,26 +17,26 @@ def record(item, *fields):
 
 
 def employee(item):
-    return record(item, "name", "role", "department_id", "manager_id", "position")
+    return record(item, "name", "role", "department_id", "manager_id", "position", "status")
 
 
 def task(item):
     return record(item, "name", "description", "deadline", "status", "priority", "user_id", "project_id")
 
 
-def history(db, user, entity, key):
-    query = scoped(Event, user).where(Event.entity == entity, Event.entity_id == key).order_by(Event.id)
+def history(db, user, subject):
+    query = history_events(user, subject).order_by(Event.id)
     return [record(row, "actor_id", "action", "detail", "created_at") for row in db.scalars(query)]
 
 
-def remaining(db, user):
-    rows = db.scalars(scoped(Request, user).where(Request.user_id == user.id,
+def remaining(db, user, applicant):
+    rows = db.scalars(visible(Request, user).where(Request.user_id == applicant.id,
                       Request.kind == "LEAVE", Request.subtype == "ANNUAL", Request.status == "APPROVED"))
     year = today().year
     first, last = date(year, 1, 1), date(year, 12, 31)
     used = sum(max(0, (min(last, date.fromisoformat(row.end)) -
                       max(first, date.fromisoformat(row.start))).days + 1) for row in rows)
-    return max(0, user.leave_days - used)
+    return max(0, applicant.leave_days - used)
 
 
 def span_days(start, end):
@@ -183,14 +182,4 @@ def dashboard(db, user, start, end, department):
         "next_shift": record(available, "day", "kind") if available else None,
         "working_status": "ABSENT" if user.id in absent_ids else "WORKING" if any(s.user_id == user.id and s.day == day for s in shifts) else "OFF",
     }
-
-
-def media_type(data):
-    if data.startswith(b"%PDF-") and b"%%EOF" in data[-1024:]:
-        return "application/pdf"
-    if data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"):
-        return "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB\x60\x82"):
-        return "image/png"
-    raise HTTPException(415, "Поддерживаются PDF, JPG и PNG")
 

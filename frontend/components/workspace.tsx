@@ -33,14 +33,16 @@ function Brand() {
 }
 
 function SignIn({done, theme, toggle}: {done:()=>void; theme: string; toggle:()=>void}) {
-  const [mode,setMode] = useState<"login"|"recover"|"reset">("login");
+  const [mode,setMode] = useState<"login"|"recover"|"reset"|"invite">("login");
   const [token,setToken] = useState("");
   const [error,setError] = useState("");
   const [message,setMessage] = useState("");
   const {register,handleSubmit,formState:{errors,isSubmitting}} = useForm<z.infer<typeof loginSchema>>({resolver:zodResolver(loginSchema),defaultValues:{email:"",password:""}});
   useEffect(() => {
-    const key = new URLSearchParams(window.location.hash.slice(1)).get("reset");
-    if (key) {setMode("reset"); setToken(key); window.history.replaceState(null,"",window.location.pathname);}
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const invite = params.get("invite");
+    const key = invite ?? params.get("reset");
+    if (key) {setMode(invite ? "invite" : "reset"); setToken(key); window.history.replaceState(null,"",window.location.pathname);}
   }, []);
   async function send(email:string,password:string) {
     setError(""); setMessage("");
@@ -48,16 +50,17 @@ function SignIn({done, theme, toggle}: {done:()=>void; theme: string; toggle:()=
       if (mode === "login") { await api("/auth/login","POST",{email,password}); done(); }
       if (mode === "recover") { await api("/auth/recover","POST",{email}); setMessage("Если учётная запись существует, проверьте почту."); }
       if (mode === "reset") { await api("/auth/reset","POST",{token,password}); setMode("login"); setMessage("Пароль изменён. Войдите с новым паролем."); }
+      if (mode === "invite") { await api("/auth/invitations/accept","POST",{token,password}); setToken(""); setMode("login"); setMessage("Учётная запись активирована. Войдите с новым паролем."); }
     } catch (e) {setError((e as Error).message);}
   }
   return <main className="login"><button className="icon login-theme" onClick={toggle} aria-label="Сменить тему">{theme === "light" ? <Moon/> : <Sun/>}</button>
-    <section className="login-card"><Brand/><h1>{mode === "login" ? "Вход в систему" : mode === "recover" ? "Восстановление доступа" : "Новый пароль"}</h1>
-      <form onSubmit={mode === "reset" ? (e:FormEvent<HTMLFormElement>) => {e.preventDefault(); void send("",String(new FormData(e.currentTarget).get("new")));} : handleSubmit(v => send(v.email,v.password))}>
-        {mode !== "reset" && <Field label="Email"><input {...register("email")} type="email" autoComplete="username" required/></Field>}
+    <section className="login-card"><Brand/><h1>{mode === "login" ? "Вход в систему" : mode === "recover" ? "Восстановление доступа" : mode === "invite" ? "Активация учётной записи" : "Новый пароль"}</h1>
+      <form onSubmit={mode === "reset" || mode === "invite" ? (e:FormEvent<HTMLFormElement>) => {e.preventDefault(); void send("",String(new FormData(e.currentTarget).get("new")));} : handleSubmit(v => send(v.email,v.password))}>
+        {(mode === "login" || mode === "recover") && <Field label="Email"><input {...register("email")} type="email" autoComplete="username" required/></Field>}
         {mode === "login" && <Field label="Пароль"><input {...register("password")} type="password" autoComplete="current-password" required/></Field>}
-        {mode === "reset" && <Field label="Новый пароль"><input name="new" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></Field>}
+        {(mode === "reset" || mode === "invite") && <Field label="Новый пароль"><input name="new" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></Field>}
         {(error || errors.email) && <p className="error" role="alert">{error || errors.email?.message}</p>}{message && <p role="status">{message}</p>}
-        <button className="primary" disabled={isSubmitting}>{mode === "login" ? "Войти" : mode === "recover" ? "Отправить ссылку" : "Сохранить пароль"}</button>
+        <button className="primary" disabled={isSubmitting}>{mode === "login" ? "Войти" : mode === "recover" ? "Отправить ссылку" : mode === "invite" ? "Активировать" : "Сохранить пароль"}</button>
       </form><button className="text-link" onClick={() => {setMode(mode === "login" ? "recover" : "login");setError("");setMessage("");}}>{mode === "login" ? "Забыли пароль?" : "Вернуться ко входу"}</button>
     </section></main>;
 }
@@ -69,6 +72,7 @@ export default function Workspace() {
   const section = parts[0] || "";
   const id = Number(parts[1] || 0);
   const [user,setUser] = useState<User|null|undefined>(undefined);
+  const [identityLink,setIdentityLink] = useState(false);
   const [error,setError] = useState("");
   const [boot,setBoot] = useState("");
   const [theme,setTheme] = useState("dark");
@@ -100,6 +104,8 @@ export default function Workspace() {
     }
   },[]);
   useEffect(() => {
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    setIdentityLink(Boolean(fragment.get("invite") || fragment.get("reset")));
     void loadUser();
     setTheme(localStorage.getItem("enterprise-theme") === "light" ? "light" : "dark");
     const expired = () => {setUser(null);setEditor("");setPopup("");};
@@ -150,7 +156,7 @@ export default function Workspace() {
   function open(kind: string, row?: RequestRow) {setEditRow(row);setEditor(kind);setPopup("");}
   if (boot) return <main className="login"><section className="login-card"><Brand/><p role="alert">{boot}</p><button className="primary" onClick={loadUser}>Повторить</button></section></main>;
   if (user === undefined) return <Loading/>;
-  if (!user) return <SignIn done={() => {setOverview(undefined);setPeople([]);setProjects([]);setTasks([]);setRequests([]);setNotes([]);setDepartments([]);setStart("");setEnd("");setDepartment("");refresh();router.replace("/");}} theme={theme} toggle={toggle}/>;
+  if (!user || identityLink) return <SignIn done={() => {setIdentityLink(false);setUser(undefined);setOverview(undefined);setPeople([]);setProjects([]);setTasks([]);setRequests([]);setNotes([]);setDepartments([]);setStart("");setEnd("");setDepartment("");refresh();router.replace("/");}} theme={theme} toggle={toggle}/>;
   const director = user.role === "DIRECTOR";
   const hr = user.role === "HR";
   const manager = user.role === "MANAGER";

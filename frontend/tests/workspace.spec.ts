@@ -80,6 +80,25 @@ test("employee submits leave and HR approves it", async ({page, browser}, info) 
   await expect(page.getByText("Одобрено",{exact:true}).first()).toBeVisible();
 });
 
+function syntheticPdf() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>",
+  ];
+  let source = "%PDF-1.7\n";
+  const offsets = objects.map((object, index) => {
+    const start = source.length;
+    source += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return String(start).padStart(10, "0");
+  });
+  const xref = source.length;
+  source += "xref\n0 4\n0000000000 65535 f \n";
+  source += offsets.map((offset) => `${offset} 00000 n \n`).join("");
+  source += `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(source);
+}
+
 test("employee uploads a PDF which only the owner and HR can download", async ({page,browser}, info) => {
   await signIn(page,"employee");
   await page.getByRole("button",{name:"Загрузить больничный"}).click();
@@ -92,7 +111,7 @@ test("employee uploads a PDF which only the owner and HR can download", async ({
   await page.getByLabel("Дата начала").fill(day!);
   await page.getByLabel("Дата окончания").fill(day!);
   await page.getByLabel(/Медицинский документ/).setInputFiles({
-    name:"qa-document.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.7\n%%EOF\n"),
+    name:"qa-document.pdf",mimeType:"application/pdf",buffer:syntheticPdf(),
   });
   await page.getByRole("button",{name:"Продолжить",exact:true}).click();
   const submitted = page.waitForResponse(response => response.url().endsWith("/api/requests") && response.request().method() === "POST");
