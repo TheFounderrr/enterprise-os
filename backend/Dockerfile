@@ -1,10 +1,23 @@
-FROM python:3.12.10-slim-bookworm
+FROM python:3.12.16-alpine3.23@sha256:9a7b46da82fe49a9118e0aa7e35ac3b831aa53ad4f4ebf3e16654732bc958a62 AS python-base
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-WORKDIR /app
+
+FROM python-base AS dependencies
+WORKDIR /build
 COPY requirements.txt ./
-RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
-    && useradd --no-create-home --uid 10001 enterprise
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
+    && /opt/venv/bin/python -m pip check \
+    && /opt/venv/bin/python -m pip uninstall --yes pip
+
+FROM python-base AS runtime
+RUN python -m pip uninstall --yes pip \
+    && addgroup -S -g 10001 enterprise \
+    && adduser -S -D -H -u 10001 -G enterprise enterprise
+COPY --from=dependencies /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+RUN python -c "import ssl, argon2, greenlet; from PIL import Image; from psycopg import pq; assert pq.__impl__ == 'binary'; assert ssl.get_default_verify_paths().cafile"
+WORKDIR /app
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app

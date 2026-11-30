@@ -282,14 +282,42 @@ jobs:
           test "$status" -eq 1
           grep -q 'ConfigurationError' "$RUNNER_TEMP/production-startup.log"
       - name: Scan both built images with Trivy
+        id: image_scan
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           bash scripts/ci/install-tool.sh trivy "$RUNNER_TEMP/bin"
+          export TRIVY_REPORT_DIR="$RUNNER_TEMP/container-inventories"
+          mkdir -p "$TRIVY_REPORT_DIR"
           result=0
-          for image in enterprise-os-backend:0.4.0 enterprise-ci-frontend; do
-            "$RUNNER_TEMP/bin/trivy" image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --no-progress "$image" || result=1
+          for service in backend frontend; do
+            case "$service" in
+              backend) image=enterprise-os-backend:0.4.0 ;;
+              frontend) image=enterprise-ci-frontend ;;
+            esac
+            docker image inspect --format '{{.Id}} {{.Size}}' "$image" | tee "$TRIVY_REPORT_DIR/$service-image.txt"
+            report="$RUNNER_TEMP/$service-trivy.json"
+            "$RUNNER_TEMP/bin/trivy" image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --no-progress \
+              --format json --output "$report" "$image" || result=1
+            if test -s "$report"; then
+              jq '[.Results[] | . as $target | .Vulnerabilities[]? | {target:$target.Target, ecosystem:$target.Type,
+                advisory:.VulnerabilityID, package:.PkgName, installed:.InstalledVersion, fixed:.FixedVersion,
+                severity:.Severity, status:.Status}]' "$report" > "$TRIVY_REPORT_DIR/$service-vulnerabilities.json"
+              jq -c --arg service "$service" '{service:$service, high:map(select(.severity=="HIGH"))|length,
+                critical:map(select(.severity=="CRITICAL"))|length}' "$TRIVY_REPORT_DIR/$service-vulnerabilities.json"
+            else
+              printf 'Trivy did not produce a report for %s\n' "$service"
+              result=1
+            fi
           done
           exit "$result"
+      - name: Retain container vulnerability inventories
+        if: ${{ !cancelled() && steps.image_scan.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-vulnerability-inventories
+          path: ${{ runner.temp }}/container-inventories/
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Remove disposable Compose resources
         if: always()
         run: docker compose down --volumes --remove-orphans

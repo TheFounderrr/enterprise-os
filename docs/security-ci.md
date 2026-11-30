@@ -25,6 +25,18 @@ In Phase 8, require pull requests on `main`, add all seven required GitHub Actio
 - **Secrets.** Gitleaks scans the reachable Git history, including the checked-out PR merge commit, with full value redaction. A separate check verifies placeholder assignments in `.env.example`, sensitive ignore rules, and existing tracked files that match ignore rules. The current policy uses the Gitleaks default rules without a repository allowlist. Investigate genuine leaks at their reported location and rotate or revoke the credential through the responsible service. Keep values out of tickets, logs and artifacts.
 - **Containers.** Trivy scans dependencies and OS packages in the built backend and frontend images. HIGH and CRITICAL findings block the job, including findings without a fix. The job also fails on scanner errors. Only the runner has the built images.
 
+## Production container maintenance
+
+The backend builds a Python 3.12 virtual environment from the pinned binary wheels and copies it into a runtime based on the same digest-pinned official Alpine Python image. Pip is removed from both the copied environment and the runtime base. The build verifies the binary psycopg adapter, native imports and a usable default CA path.
+
+The frontend uses `npm ci` in the digest-pinned Alpine Node builder. The Alpine runtime installs the distribution's Node 24 and CA packages from its signed repository. It receives only standalone output, static assets and public assets from the builder. npm and its package tree stay in the builder. The runtime keeps its Alpine package database for OS inventory, including native libraries.
+
+The Debian Bookworm candidates inherited the original blocking OS findings. Debian Trixie fixes several of those advisories but still lists other findings reported by the gate. Distroless, Ubuntu Chiseled and hardened runtimes were not selected for this candidate. They would need separate verification of Python 3.12 or Node 24, ABI and TLS compatibility, Compose health checks, migrations and scan coverage. No commercial registry is required for the selected design.
+
+For updates, confirm the official manifest digest and signed repository versions for each supported architecture. Review the Python wheel and Next.js musl compatibility, then rebuild and run the hosted startup, migration, browser, and vulnerability gates. Base references and direct Alpine packages are pinned. Transitive Alpine packages resolve from the maintained signed repository, so a later rebuild can pick up newer dependency revisions. Do not treat a tag or a published base scan as evidence for the final image.
+
+The container job logs image IDs and byte sizes and retains a three-day inventory containing only target, ecosystem, advisory, package, installed and fixed versions, severity, and status. The unfiltered scanner exit code still blocks the job.
+
 Handle confirmed findings in a reviewed PR. If a finding needs a temporary exception, document the exact advisory or rule and affected location, owner, justification, compensating controls and expiration. Avoid blanket ignores and remove exceptions once the issue is fixed. This phase introduces no exceptions.
 
 ## Migrations, permissions and scanner
