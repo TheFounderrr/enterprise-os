@@ -1,5 +1,8 @@
 FROM python:3.12.16-alpine3.23@sha256:9a7b46da82fe49a9118e0aa7e35ac3b831aa53ad4f4ebf3e16654732bc958a62 AS python-base
 
+# Keep the base's Kerberos libraries at the Alpine v3.23 security fix.
+RUN apk add --no-cache krb5-libs=1.22.3-r0
+
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 FROM python-base AS dependencies
