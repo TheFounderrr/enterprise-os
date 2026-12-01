@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from . import annual_leave, auth, documents, health, schemas as s
+from . import annual_leave, auth, documents, health, organization, schemas as s
 from .config import database, security
 from .http_security import HttpSecurity
 from .identity import cancel_invitation, deliver_invitation, issue_invitation, revoke_identity_tokens
@@ -31,6 +31,9 @@ DB = Annotated[Session, Depends(database)]
 Actor = Annotated[TenantContext, Depends(auth.current)]
 CommandKey = Annotated[str | None, Header(alias="Idempotency-Key", max_length=100)]
 RequestRevision = Annotated[int | None, Header(alias="X-Request-Revision", ge=1, le=2147483647)]
+Cursor = Annotated[int | None, Query(ge=1, le=2147483647)]
+PageSize = Annotated[int, Query(ge=1, le=100)]
+ObjectId = Annotated[int, Path(ge=1, le=2147483647)]
 
 
 @app.exception_handler(IntegrityError)
@@ -92,9 +95,59 @@ def departments(db: DB, user: Actor):
 
 @api.post("/departments", status_code=201, dependencies=[auth.guard("departments.create")])
 def create_department(data: s.DepartmentInput, db: DB, user: Actor):
-    item = insert(db, user, Department, "department", data.model_dump())
-    db.commit()
-    return record(item, "name")
+    row = organization.create(db, user, data.name, data.description, data.parent_id)
+    return {"id": row["id"], "name": row["name"]}
+
+
+@api.post("/organization/departments", status_code=201, dependencies=[auth.guard("departments.create")])
+def create_organization_department(data: s.DepartmentInput, db: DB, user: Actor):
+    return organization.create(db, user, data.name, data.description, data.parent_id)
+
+
+@api.get("/organization/departments", dependencies=[auth.guard("departments.read")])
+def organization_departments(db: DB, user: Actor, parent_id: Cursor = None, after: Cursor = None,
+                             limit: PageSize = 25, include_archived: bool = False):
+    return organization.children(db, user, parent_id, after, limit, include_archived)
+
+
+@api.get("/organization/chart", dependencies=[auth.guard("departments.read")])
+def organization_chart(db: DB, user: Actor, parent_id: Cursor = None, after: Cursor = None,
+                       limit: PageSize = 25):
+    # One bounded level per request. Clients expand an authorized node on demand.
+    return organization.children(db, user, parent_id, after, limit, False)
+
+
+@api.patch("/organization/departments/{key}", dependencies=[auth.guard("departments.edit")])
+def edit_department(key: ObjectId, data: s.DepartmentEdit, db: DB, user: Actor):
+    return organization.edit(db, user, key, data)
+
+
+@api.post("/organization/departments/{key}/preview", dependencies=[auth.guard("departments.structure")])
+def preview_department(key: ObjectId, data: s.DepartmentChange, db: DB, user: Actor):
+    return organization.structural_change(db, user, key, data, preview=True)
+
+
+@api.post("/organization/departments/{key}/structure", dependencies=[auth.guard("departments.structure")])
+def change_department(key: ObjectId, data: s.DepartmentChange, db: DB, user: Actor):
+    return organization.structural_change(db, user, key, data, preview=False)
+
+
+@api.get("/directory", dependencies=[auth.guard("employees.read")])
+def employee_directory(db: DB, user: Actor, q: Annotated[str, Query(max_length=120)] = "",
+                       department_id: Cursor = None, after: Cursor = None, limit: PageSize = 24,
+                       working_status: Literal["ABSENT", "WORKING", "OFF"] | None = None):
+    return organization.directory(db, user, q.strip(), department_id, after, limit, working_status)
+
+
+@api.get("/directory/{key}", dependencies=[auth.guard("employees.read")])
+def directory_profile(key: ObjectId, db: DB, user: Actor):
+    row = read(db, people(user), User, key)
+    return organization.profile_row(user, row, staff_status(db, user, [row.id])[row.id])
+
+
+@api.get("/organization/directory-departments", dependencies=[auth.guard("departments.read")])
+def directory_departments(db: DB, user: Actor):
+    return organization.directory_departments(db, user)
 
 
 @api.get("/employees", dependencies=[auth.guard("employees.read")])
@@ -105,7 +158,7 @@ def employees(db: DB, user: Actor):
 
 
 def validate_employee(db, user, data):
-    read(db, scoped(Department, user), Department, data.department_id)
+    organization.current_department(db, user, data.department_id)
     if user.role == HR and data.role == HR:
         raise HTTPException(403, "Роль HR назначает директор")
     if data.manager_id:
@@ -116,6 +169,7 @@ def validate_employee(db, user, data):
 
 @api.post("/employees", status_code=201, dependencies=[auth.guard("employees.create")])
 def create_employee(data: s.EmployeeInput, db: DB, user: Actor):
+    organization.lock_graph(db, user)
     validate_employee(db, user, data)
     fields = data.model_dump()
     fields.update(email=data.email.lower(), password="", status="INVITED")
@@ -134,17 +188,13 @@ def employee_edit(key: int, db: DB, user: Actor):
 
 @api.patch("/employees/{key}", dependencies=[auth.guard("employees.edit")])
 def update_employee(key: int, data: s.EmployeeInput, db: DB, user: Actor):
+    employee_target(db, user, key)
+    organization.lock_graph(db, user)
     item = employee_target(db, user, key, lock=True)
     validate_employee(db, user, data)
     role_changed = item.role != data.role
     identity_changed = item.email != data.email.lower() or role_changed
-    ancestor = data.manager_id
-    visited = {item.id}
-    while ancestor:
-        if ancestor in visited:
-            raise HTTPException(422, "Проверьте подчинённость")
-        visited.add(ancestor)
-        ancestor = read(db, scoped(User, user), User, ancestor).manager_id
+    organization.check_manager(db, user, item.id, data.manager_id)
     excluded = {"email"} if "leave_days" in data.model_fields_set else {"email", "leave_days"}
     for field, value in data.model_dump(exclude=excluded).items():
         setattr(item, field, value)
@@ -185,6 +235,8 @@ def cancel_employee_invitation(key: int, db: DB, user: Actor):
 
 @api.post("/employees/{key}/deactivate", dependencies=[auth.guard("employees.deactivate")])
 def deactivate_employee(key: int, db: DB, user: Actor):
+    employee_target(db, user, key)
+    organization.lock_graph(db, user)
     item = employee_target(db, user, key, lock=True)
     if item.status != "DEACTIVATED":
         item.status = "DEACTIVATED"
@@ -203,7 +255,8 @@ def projects(db: DB, user: Actor):
 
 @api.post("/projects", status_code=201, dependencies=[auth.guard("projects.create")])
 def create_project(data: s.ProjectInput, db: DB, user: Actor):
-    read(db, scoped(Department, user), Department, data.department_id)
+    organization.lock_graph(db, user)
+    organization.current_department(db, user, data.department_id)
     item = insert(db, user, Project, "project", data.model_dump(mode="json"))
     db.commit()
     return project_info(item, [], today().isoformat())

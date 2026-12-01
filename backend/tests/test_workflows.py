@@ -1,5 +1,7 @@
 import os
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import date, timedelta
 from unittest.mock import Mock
 
@@ -11,7 +13,7 @@ from app import documents, health
 from app.auth import digest, hasher, issue
 from app.config import database
 from app.main import app
-from app.models import Base, Company, Department, Document, DocumentContent, LeaveEntitlement, LeaveSettings, Project, Request, SecurityEvent, Session, User, now
+from app.models import Base, Company, Department, DepartmentParentChange, Document, DocumentContent, LeaveEntitlement, LeaveSettings, Project, Request, SecurityEvent, Session, User, now
 from app.security_retention import expire_documents
 from app.services import today
 from sqlalchemy import create_engine, event, select
@@ -454,3 +456,93 @@ def test_audit_credentials_are_redacted_and_tenant_scoped(workspace):
         audit_log = director.get("/api/security/audit?limit=100").json()["items"]
         assert audit_log
         assert all(row["actor_id"] != ids["other"] and row["request_id"] != failed.request_id for row in audit_log)
+
+def test_workflow_roles_archive_and_authorization_parity(workspace):
+    ids, sessions = workspace
+    director, hr, manager, staff, outside = [client(role) for role in ("director", "hr", "manager", "staff", "other")]
+    graph = "/api/organization/departments"
+    old = "/api/departments"
+    directory = "/api/directory"
+    assert director.post("/api/projects", json={"name": "Archive dependency", "department_id": ids["department"],
+                                                "deadline": "2030-01-01"}).status_code == 201
+    parity_paths = ("/api/projects", "/api/tasks", "/api/schedule?start=2030-01-01&end=2030-01-02",
+                    "/api/requests", "/api/leave/balance?year=2030")
+    actors = (director, hr, manager, staff, outside)
+    before = [[(response.status_code, response.json()) for path in parity_paths
+               if (response := account.get(path)) is not None] for account in actors]
+    root = hr.post(old, json={"name": "Division"}).json()
+    assert director.post(old, json={"name": "  DIVISION "}).status_code == 409
+    assert hr.post(old, json={"name": "Child", "parent_id": root["id"]}).status_code == 403
+    child = director.post(old, json={"name": "Division", "parent_id": root["id"]}).json()
+    assert director.get(graph, params={"parent_id": root["id"]}).json()["items"][0]["id"] == child["id"]
+    assert staff.get(graph, params={"parent_id": root["id"]}).status_code == 404
+    assert outside.patch(f"{graph}/{root['id']}", json={"name": "Forbidden", "revision": 1}).status_code == 404
+    assert manager.post(old, json={"name": "Forbidden"}).status_code == 403
+    assert staff.get(f"{directory}/{ids['peer']}").status_code == 404
+    assert manager.get(f"{directory}/{ids['peer']}").status_code == 404
+    assert manager.get(f"{directory}/{ids['staff']}").status_code == 200
+    assert staff.get(directory).json()["items"][0]["manager_id"] is None
+    assert director.get(directory, params={"limit": 1}).json()["next_cursor"] is not None
+    structure = f"{graph}/{root['id']}"
+    move = {"action": "reparent", "parent_id": child["id"], "revision": 1}
+    archive = {"action": "archive", "revision": 1}
+    assert director.post(structure + "/preview", json=move).json()["blockers"] == ["cycle"]
+    assert director.post(structure + "/structure", json=move).status_code == 409
+    assert hr.post(structure + "/structure", json=archive).status_code == 403
+    assert director.post(structure + "/preview", json=archive).json()["blockers"] == ["active_children"]
+    assert director.post(f"{graph}/{child['id']}/structure", json=archive).status_code == 200
+    assert director.post(structure + "/structure", json=archive).status_code == 200
+    assert director.post(old, json={"name": "division"}).status_code == 201
+    assert director.patch(structure, json={"name": "Archived", "revision": 1}).status_code == 409
+    assert director.post(old, json={"name": "Blocked", "parent_id": root["id"]}).status_code == 409
+    original_archive = director.post(f"{graph}/{ids['department']}/preview", json=archive).json()
+    assert {"active_or_unresolved_accounts", "projects"} <= set(original_archive["blockers"])
+    destination = director.post(old, json={"name": "New parent"}).json()["id"]
+    assigned_department = f"{graph}/{ids['department']}"
+    move = {"action": "reparent", "parent_id": destination, "revision": 1}
+    assert director.post(assigned_department + "/structure", json=move).status_code == 200
+    assert director.post(assigned_department + "/structure", json=move).status_code == 409
+    assert staff.get("/api/organization/chart").json()["items"] == [
+        {"id": ids["department"], "name": "Operations"},
+    ]
+    after = [[(response.status_code, response.json()) for path in parity_paths
+              if (response := account.get(path)) is not None] for account in actors]
+    assert after == before
+    with sessions() as db:
+        revisions = db.scalars(select(DepartmentParentChange.revision).where(
+            DepartmentParentChange.department_id == root["id"]).order_by(DepartmentParentChange.revision)).all()
+        assert revisions == [1, 2]
+
+
+def test_reciprocal_graph_writes_are_serialized(workspace):
+    ids, sessions = workspace
+    if sessions.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("Advisory locks require PostgreSQL")
+    director = client("director")
+    roots = [director.post("/api/departments", json={"name": name}).json()["id"]
+             for name in ("East", "West")]
+
+    def race(operation, keys):
+        barrier = Barrier(2, timeout=10)
+
+        def submit(index):
+            with BrowserClient(app, cookies=director.cookies) as browser:
+                barrier.wait()
+                return operation(browser, keys[index], keys[1-index]).status_code
+
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(submit, range(2))) == [200, 409]
+
+    race(lambda browser, source, target: browser.post(f"/api/organization/departments/{source}/structure",
+         json={"action": "reparent", "parent_id": target, "revision": 1}), roots)
+    with sessions.begin() as db:
+        actor = db.get(User, ids["director"])
+        accounts = [User(company_id=actor.company_id, email=f"{name.lower().replace(' ', '-')}@example.com",
+                         name=name, role="MANAGER", password="", department_id=ids["department"])
+                    for name in ("Manager A", "Manager B")]
+        db.add_all(accounts)
+        db.flush()
+        fields = {row.id: dict(name=row.name, email=row.email, department_id=row.department_id,
+                              role=row.role, position="") for row in accounts}
+    race(lambda browser, source, target: browser.patch(f"/api/employees/{source}",
+         json={**fields[source], "manager_id": target}), list(fields))

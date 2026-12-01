@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
+from unicodedata import normalize
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, UniqueConstraint, false
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, String, UniqueConstraint, event, false, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -35,10 +36,45 @@ class Tenant:
 class Department(Tenant, Base):
     __tablename__ = "departments"
     __table_args__ = (
-        UniqueConstraint("company_id", "name"),
         UniqueConstraint("company_id", "id", name="uq_departments_company_id_id"),
+        ForeignKeyConstraint(["company_id", "parent_id"], ["departments.company_id", "departments.id"],
+                             name="fk_departments_company_parent"),
+        CheckConstraint("parent_id IS NULL OR parent_id <> id", name="ck_departments_parent_not_self"),
+        Index("ix_departments_children", "company_id", "parent_id", "id"),
+        Index("uq_departments_active_siblings", "company_id", func.coalesce(text("parent_id"), 0), "name_key",
+              unique=True, postgresql_where=text("archived_at IS NULL"), sqlite_where=text("archived_at IS NULL")),
     )
     name: Mapped[str] = mapped_column(String(160))
+    name_key: Mapped[str]
+    description: Mapped[str] = mapped_column(server_default="")
+    parent_id: Mapped[int | None]
+    revision: Mapped[int] = mapped_column(server_default="1")
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    legacy_observed: Mapped[bool] = mapped_column(server_default=false())
+
+
+def department_name_key(value):
+    return normalize("NFKC", " ".join(value.split())).casefold()
+
+
+@event.listens_for(Department, "before_insert")
+@event.listens_for(Department, "before_update")
+def set_department_name_key(mapper, connection, department):
+    department.name_key = department_name_key(department.name)
+
+
+class DepartmentParentChange(Tenant, Base):
+    __tablename__ = "department_parent_changes"
+    __table_args__ = (
+        ForeignKeyConstraint(["company_id", "department_id"], ["departments.company_id", "departments.id"]),
+        ForeignKeyConstraint(["company_id", "parent_id"], ["departments.company_id", "departments.id"]),
+        ForeignKeyConstraint(["company_id", "actor_id"], ["users.company_id", "users.id"]),
+        UniqueConstraint("company_id", "department_id", "revision"),
+    )
+    department_id: Mapped[int]
+    parent_id: Mapped[int | None]
+    actor_id: Mapped[int]
+    revision: Mapped[int]
 
 
 class User(Tenant, Base):

@@ -7,6 +7,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Download, Plus } from "lucide-
 import { api, dateKey, dateText, labels, leaveCommand, offset, statuses, type Department, type Employee, type Event, type LeaveBalance, type LeaveReview, type Project, type RequestRow, type Schedule, type Task, type User } from "./data";
 import { Avatar, Badge, Empty, Field, Loading, Panel, Table } from "./ui";
 import { ProjectTable } from "./dashboard";
+import { Directory, OrganizationChart, useOrganizationRead } from "./organization";
 
 type Props = {section:string; id:number; user:User; people:Employee[]; departments:Department[]; projects:Project[]; tasks:Task[]; requests:RequestRow[]; open:(kind:string,row?:RequestRow)=>void; refresh:()=>void; revision:number};
 type RequestDetail = RequestRow & {comment:string; document:boolean; document_state:"AVAILABLE" | "QUARANTINED" | "DELETED" | null; history:Event[]; reviews:LeaveReview[]; reviewer_required:boolean};
@@ -225,6 +226,24 @@ function Profile({user,departments,refresh}:Props) {
     </form></Panel></>;
 }
 
+function DirectoryProfile({id,props}: {id:number;props:Props}) {
+  const {user,departments,people,revision,open} = props;
+  const result = useOrganizationRead<Employee>("/directory/" + id,revision);
+  if (!result) return <Loading/>;
+  if (!result.data) return <p role="alert">{result.error}</p>;
+  const person = result.data;
+  const hr = user.role === "HR";
+  const canEdit = (hr || user.role === "DIRECTOR") && person.id !== user.id &&
+    person.role !== "DIRECTOR" && !(hr && person.role === "HR");
+  return <><Header title={person.name} summary={person.position}
+    action={canEdit && plus("Редактировать профиль",() => open("employee:" + person.id))}/>
+    <Panel title="Рабочий профиль"><Person person={person} departments={departments}/>
+      {person.manager_id && <p>Руководитель: {findName(people,person.manager_id)}</p>}
+    </Panel>
+    {hr && person.id !== user.id && person.status !== "DEACTIVATED" && <EstablishEntitlement key={person.id} employee={person}/>}
+  </>;
+}
+
 export function Section(props:Props) {
   const search = useSearchParams();
   return <SectionContent key={search.toString()} {...props} params={search}/>;
@@ -239,14 +258,12 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
   const [priority,setPriority] = useState("");
   const [mode,setMode] = useState(section === "projects" ? "cards" : "list");
   const [sort,setSort] = useState("");
-  const [employeeStatus,setEmployeeStatus] = useState("");
   const [departmentFilter,setDepartmentFilter] = useState(props.params.get("department") || "");
   const [due,setDue] = useState(props.params.get("due") || "");
   const [from,setFrom] = useState(props.params.get("from") || "");
   const [to,setTo] = useState(props.params.get("to") || "");
   const [failure,setFailure] = useState("");
   const [updating,setUpdating] = useState<number>();
-  const [page,setPage] = useState(0);
   const peopleById = new Map(people.map(p=>[p.id,p]));
   async function updateTask(id:number,status:string) {
     setUpdating(id);setFailure("");
@@ -311,30 +328,12 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
         {rows.length ? <Table headers={["Сотрудник","Заявление","Период","Статус"]}>{rows.map(r=><tr key={r.id}><td>{findName(people,r.user_id)}</td><td><Link className="table-link" href={"/requests/"+r.id}>{labels[r.kind]}</Link></td><td>{dateText(r.start)} — {dateText(r.end)}</td><td><Badge value={r.status}/></td></tr>)}</Table> : <Empty>Заявлений по выбранным фильтрам нет</Empty>}
       </Panel></>;
   }
-  if (section === "employees" && id) {
-    const person = people.find(p=>p.id===id);
-    return person ? <><Header title={person.name} summary={person.position} action={(director || hr) && person.id !== user.id && person.role !== "DIRECTOR" && !(hr && person.role === "HR") && plus("Редактировать профиль",() => open("employee:" + person.id))}/><Panel title="Рабочий профиль"><div className="profile-head"><Avatar name={person.name}/><Badge value={person.role}/></div><dl className="details"><dt>Отдел</dt><dd>{findName(departments,person.department_id)}</dd><dt>Руководитель</dt><dd>{person.id===user.id ? user.manager || "—" : findName(people,person.manager_id || 0)}</dd><dt>Рабочий статус</dt><dd>{person.working_status && <Badge value={person.working_status}/>}</dd></dl></Panel>
-      {hr && person.id !== user.id && person.status !== "DEACTIVATED" && <EstablishEntitlement key={person.id} employee={person}/>}
-    </> : <Empty>Профиль недоступен</Empty>;
-  }
-  if (section === "employees" && user.role !== "EMPLOYEE") {
-    const rows = people.filter(p=>matches(p.name + " " + p.position,query) && (!filter || p.department_id===Number(filter)) && (!employeeStatus || p.working_status===employeeStatus));
-    rows.sort((a,b)=>sort==="department" ? findName(departments,a.department_id).localeCompare(findName(departments,b.department_id),"ru") : sort==="position" ? a.position.localeCompare(b.position,"ru") : a.name.localeCompare(b.name,"ru"));
-    const currentPage = Math.min(page,Math.max(0,Math.ceil(rows.length/24)-1));
-    return <><Header title={user.role === "MANAGER" ? "Моя команда" : "Сотрудники"} summary="Рабочие профили и подразделения" action={(director||hr) && plus("Добавить сотрудника",()=>open("employee"))}/>
-      <Panel title="Справочник"><div className="filters"><Field label="Поиск"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя или должность"/></Field>
-        <Field label="Отдел"><select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Все отделы</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
-        <Field label="Рабочий статус"><select value={employeeStatus} onChange={e=>{setEmployeeStatus(e.target.value);setPage(0);}}><option value="">Все статусы</option>{["WORKING","ABSENT","OFF"].map(option)}</select></Field>
-        <Field label="Сортировка"><select value={sort} onChange={e=>{setSort(e.target.value);setPage(0);}}><option value="">По имени</option><option value="department">По отделу</option><option value="position">По должности</option></select></Field></div>
-        {rows.length ? <div className="people-grid">{rows.slice(currentPage*24,(currentPage+1)*24).map(p=><Person key={p.id} person={p} departments={departments}/>)}</div> : <Empty>Сотрудники не найдены</Empty>}
-        {rows.length>24 && <div className="actions pagination"><button disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Назад</button><span>{currentPage*24+1}–{Math.min(rows.length,(currentPage+1)*24)} из {rows.length}</span><button disabled={(currentPage+1)*24>=rows.length} onClick={()=>setPage(currentPage+1)}>Далее</button></div>}
-      </Panel></>;
-  }
-  if (section === "structure" && user.role !== "EMPLOYEE") {
-    const leader = people.find(p=>p.role==="DIRECTOR") || (user.role === "MANAGER" ? user : undefined);
-    return <><Header title="Структура компании" summary="Руководство и подразделения" action={(director||hr) && plus("Создать отдел",()=>open("department"))}/>
-      {leader && <div className="org-leader"><Person person={leader} departments={departments}/></div>}
-      <div className="org-grid">{departments.map(d=>({d,rows:people.filter(p=>p.department_id===d.id && p.id!==leader?.id)})).filter(({rows})=>rows.length || director || hr).map(({d,rows})=><Panel key={d.id} title={d.name} action={<span className="muted">{rows.length}</span>}>{rows.length ? <details className="org-details" open={rows.length < 5}><summary>Сотрудники отдела</summary>{[...rows].sort((a,b)=>Number(b.role==="MANAGER")-Number(a.role==="MANAGER")).map(p=><div key={p.id}><Person person={p} departments={departments}/>{p.manager_id && <small className="org-manager">Руководитель: {findName(people,p.manager_id)}</small>}</div>)}</details> : <Empty>Нет сотрудников</Empty>}</Panel>)}</div></>;
-  }
+  if (section === "employees" && id) return <DirectoryProfile id={id} props={props}/>;
+  if (section === "employees") return <><Header title={user.role === "MANAGER" ? "Моя команда" : "Сотрудники"}
+    action={(director || hr) && plus("Добавить сотрудника",() => open("employee"))}/>
+    <Directory key={props.params.get("department") || ""} revision={props.revision}
+      initialDepartment={props.params.get("department") || ""}/></>;
+  if (section === "structure") return <><Header title="Структура компании"/>
+    <OrganizationChart role={user.role} revision={props.revision} refresh={props.refresh}/></>;
   return <Empty>Раздел недоступен</Empty>;
 }

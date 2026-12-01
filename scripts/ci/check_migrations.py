@@ -6,7 +6,7 @@ from alembic.script import ScriptDirectory
 
 from app.config import engine
 
-EXPECTED = "0007"
+EXPECTED = "0008"
 
 if __name__ == "__main__":
     heads = ScriptDirectory.from_config(Config("alembic.ini")).get_heads()

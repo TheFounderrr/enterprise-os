@@ -51,6 +51,35 @@ test("dashboard filtering, drill-down and responsive widths", async ({page},info
   await expect(page.getByRole("button",{name:"Сбросить период"})).toBeVisible();
 });
 
+test("director expands departments and opens a server-filtered directory profile", async ({page}, info) => {
+  await signIn(page,"director");
+  await page.goto("/structure");
+  const name = "Оргструктура " + info.project.name;
+  const create = page.getByText("Создать отдел",{exact:true});
+  await create.click();
+  const rootForm = create.locator("..");
+  await rootForm.getByLabel("Название отдела").fill(name);
+  await rootForm.getByRole("button",{name:"Сохранить отдел"}).click();
+  const expand = page.getByRole("button",{name:"Дочерние отделы: " + name});
+  await expect(expand).toBeVisible();
+  const branch = expand.locator("..");
+  const addChild = branch.getByText("Добавить дочерний отдел",{exact:true});
+  await addChild.click();
+  const childForm = addChild.locator("..");
+  await childForm.getByLabel("Название отдела").fill(name + " дочерний");
+  const created = page.waitForResponse(response => response.url().endsWith("/api/organization/departments") &&
+    response.request().method() === "POST");
+  await childForm.getByRole("button",{name:"Сохранить отдел"}).click();
+  expect((await created).status()).toBe(201);
+  await expand.click();
+  await expect(page.getByText(name + " дочерний",{exact:true})).toBeVisible();
+  await page.goto("/employees");
+  await page.getByPlaceholder("Имя или должность").fill("Арман");
+  await page.getByRole("button",{name:"Найти",exact:true}).click();
+  await page.getByRole("link",{name:/Арман/}).click();
+  await expect(page.getByRole("heading",{name:"Рабочий профиль"})).toBeVisible();
+});
+
 test("employee submits leave and HR approves it", async ({page, browser}, info) => {
   await signIn(page,"employee");
   await page.getByRole("button",{name:"Подать заявление на отпуск"}).click();

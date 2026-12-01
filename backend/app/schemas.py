@@ -30,6 +30,20 @@ class ChangePassword(BaseModel):
 
 class DepartmentInput(BaseModel):
     name: Name
+    description: Annotated[str, Field(max_length=1000)] = ""
+    parent_id: Annotated[int | None, Field(ge=1, le=2147483647)] = None
+
+
+class DepartmentEdit(BaseModel):
+    name: Name
+    description: Annotated[str, Field(max_length=1000)] = ""
+    revision: Annotated[int, Field(ge=1, le=2147483647)]
+
+
+class DepartmentChange(BaseModel):
+    action: Literal["reparent", "archive"]
+    parent_id: Annotated[int | None, Field(ge=1, le=2147483647)] = None
+    revision: Annotated[int, Field(ge=1, le=2147483647)]
 
 
 class EmployeeInput(BaseModel):

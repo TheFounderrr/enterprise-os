@@ -31,6 +31,15 @@ class HistoricalBase(DeclarativeBase):
     pass
 
 
+class HistoricalDepartment(HistoricalBase):
+    __tablename__ = "departments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int]
+    name: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class HistoricalDocument(HistoricalBase):
     __tablename__ = "documents"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -114,7 +123,7 @@ def two_companies(postgres_schema, migrate):
             company = Company(name=label)
             db.add(company)
             db.flush()
-            department = Department(company_id=company.id, name="Synthetic department")
+            department = HistoricalDepartment(company_id=company.id, name="Synthetic department")
             db.add(department)
             db.flush()
             manager = historical_user(db, company_id=company.id, department_id=department.id, name="Synthetic manager",
@@ -342,7 +351,7 @@ def test_existing_unique_keys_and_non_cascading_deletes(postgres_schema, migrate
     with engine.connect() as connection:
         schema = inspect(connection)
         for table, columns in (
-            ("companies", ["name"]), ("departments", ["company_id", "name"]), ("users", ["email"]),
+            ("companies", ["name"]), ("users", ["email"]),
         ):
             assert columns in [key["column_names"] for key in schema.get_unique_constraints(table)]
         for link in tenant_preflight.TENANT_LINKS:

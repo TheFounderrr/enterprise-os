@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Company, Department, Document, DocumentContent, Event, Notification, Project, Request, Shift, Task, User
 from app.policy import DIRECTOR, EMPLOYEE, HR, MANAGER, TenantContext, authorize, visible
-from test_tenant_integrity import HistoricalDocument, HistoricalRequest, historical_user, migrate, postgres_schema
+from test_tenant_integrity import HistoricalDepartment, HistoricalDocument, HistoricalRequest, historical_user, migrate, postgres_schema
 
 ROLES = (DIRECTOR, HR, MANAGER, EMPLOYEE)
 
@@ -47,7 +47,8 @@ def authorization_workspace(postgres_schema, migrate, monkeypatch, request):
             company = Company(name=suffix)
             db.add(company)
             db.flush()
-            dept = Department(company_id=company.id, name=f"Department-{suffix}")
+            department_model = Department if revision == "head" else HistoricalDepartment
+            dept = department_model(company_id=company.id, name=f"Department-{suffix}")
             db.add(dept)
             db.flush()
             project = Project(company_id=company.id, department_id=dept.id, name=f"Project-{suffix}",

@@ -15,6 +15,8 @@ PERMISSIONS = {
     "overview.read": ROLES,
     "departments.read": ROLES,
     "departments.create": PEOPLE_ADMIN,
+    "departments.edit": PEOPLE_ADMIN,
+    "departments.structure": frozenset((DIRECTOR,)),
     "employees.read": ROLES,
     "employees.create": PEOPLE_ADMIN,
     "employees.edit": PEOPLE_ADMIN,
