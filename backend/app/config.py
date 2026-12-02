@@ -9,7 +9,9 @@ url = database_url()
 load_dotenv(ROOT / ".env")
 security = load_security(url)
 origin = security.origin
-engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
+demo_pool = {"pool_size": 2, "max_overflow": 0, "pool_timeout": 3,
+             "connect_args": {"connect_timeout": 5, "gssencmode": "disable"}} if security.environment == "demo" else {}
+engine = create_engine(url, pool_pre_ping=True, hide_parameters=True, **demo_pool)
 Database = sessionmaker(engine, expire_on_commit=False)
 
 

@@ -58,10 +58,14 @@ class SecuritySettings:
     secure: bool
     csrf_secret: bytes = field(repr=False)
     smtp: SMTPSettings | None = None
+    demo_edge_key: str = field(default="", repr=False)
+    demo_mail_key: str = field(default="", repr=False)
+    demo_sender: str = ""
+    demo_recipients: tuple[str, ...] = ()
 
     @property
     def production(self):
-        return self.environment == "production"
+        return self.environment in ("production", "demo")
 
     @property
     def cookie_path(self):
@@ -74,9 +78,10 @@ class SecuritySettings:
 def load_security(url, env=None):
     env = os.environ if env is None else env
     mode = env.get("APP_ENV") or "development"
-    if mode not in ("development", "test", "production"):
-        raise ConfigurationError("APP_ENV must be development, test or production.")
-    production = mode == "production"
+    if mode not in ("development", "test", "production", "demo"):
+        raise ConfigurationError("Invalid APP_ENV.")
+    demo = mode == "demo"
+    production = mode in ("production", "demo")
     secure = boolean(env, "COOKIE_SECURE", "true" if production else "false")
     try:
         public = origin_of(env.get("APP_ORIGIN", "" if production else "http://localhost:3000"))
@@ -99,7 +104,7 @@ def load_security(url, env=None):
         if (not hosts or urlsplit(public).hostname not in hosts
                 or any(not DNS_HOST.fullmatch(host) for host in hosts)):
             raise ConfigurationError("Production requires explicit TRUSTED_HOSTS including the public hostname.")
-        if not proxies or any(proxy.prefixlen == 0 for proxy in proxies):
+        if (not demo and not proxies) or any(proxy.prefixlen == 0 for proxy in proxies):
             raise ConfigurationError("Production requires narrowly scoped TRUSTED_PROXIES.")
         blocks = re.findall(r".{8}", key.lower())
         if (not re.fullmatch(r"[0-9a-fA-F]{64}", key) or len(set(key.lower())) < 12
@@ -113,6 +118,20 @@ def load_security(url, env=None):
             raise ConfigurationError("Production requires a dedicated PostgreSQL account and verify-full TLS.")
         if boolean(env, "APP_DEBUG", "false") or boolean(env, "DEMO_SEED", "false"):
             raise ConfigurationError("Production prohibits APP_DEBUG and DEMO_SEED.")
+    if demo:
+        edge = env.get("DEMO_EDGE_KEY", "")
+        mail = env.get("DEMO_MAIL_KEY", "")
+        sender = env.get("DEMO_MAIL_SENDER", "")
+        recipients = tuple(value.strip().lower() for value in env.get("DEMO_MAIL_RECIPIENTS", "").split(","))
+        email = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
+        if (not re.fullmatch(r"[a-f0-9]{64}", edge) or len(set(edge)) < 12 or edge == key.lower()
+                or not re.fullmatch(r"[!-~]{20,512}", mail) or mail in (edge, key) or not email.fullmatch(sender)
+                or not all(email.fullmatch(value) for value in recipients) or len(recipients) > 10
+                or origins != (public,)):
+            raise ConfigurationError("Demo requires independent edge and mail credentials and an explicit recipient list.")
+        return SecuritySettings(mode, public, origins, hosts, (), secure, bytes.fromhex(key),
+                                demo_edge_key=edge, demo_mail_key=mail, demo_sender=sender,
+                                demo_recipients=recipients)
     smtp = load_smtp(env, required=production)
     return SecuritySettings(mode, public, origins, hosts, proxies, secure,
                             bytes.fromhex(key) if production else secrets.token_bytes(32), smtp)

@@ -13,10 +13,10 @@ from app import documents, health
 from app.auth import digest, hasher, issue
 from app.config import database
 from app.main import app
-from app.models import Base, Company, Department, DepartmentParentChange, Document, DocumentContent, LeaveEntitlement, LeaveSettings, Project, Request, SecurityEvent, Session, User, now
+from app.models import Attempt, Base, Company, Department, DepartmentParentChange, Document, DocumentContent, LeaveEntitlement, LeaveSettings, Project, Request, SecurityEvent, Session, User, now
 from app.security_retention import expire_documents
 from app.services import today
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, delete, event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
@@ -81,6 +81,14 @@ def client(role=None):
     return session
 
 
+@pytest.fixture(autouse=True)
+def isolate_browser_login_throttle(workspace):
+    # Independent scenarios share a database and TestClient's default peer.
+    _, sessions = workspace
+    with sessions.begin() as db:
+        db.execute(delete(Attempt).where(Attempt.id == digest("login:testclient")))
+
+
 def test_health(workspace, monkeypatch):
     _, sessions = workspace
     engine = sessions.kw["bind"]
@@ -136,13 +144,14 @@ def test_browser_csrf_survives_real_login_rotation_and_logout(workspace):
         assert TestClient.request(browser, "POST", "/api/auth/logout", headers=headers).status_code == 403
 
 
-def test_production_disables_medical_uploads(workspace, monkeypatch):
+@pytest.mark.parametrize("environment", ["production", "demo"])
+def test_hosted_profiles_disable_medical_uploads(workspace, monkeypatch, environment):
     from dataclasses import replace
 
     from app import main
 
-    monkeypatch.setattr(main, "security", replace(main.security, environment="production"))
-    monkeypatch.setattr(documents, "scan", lambda _: pytest.fail("Production upload reached the scanner."))
+    monkeypatch.setattr(main, "security", replace(main.security, environment=environment))
+    monkeypatch.setattr(documents, "scan", lambda _: pytest.fail("Hosted upload reached the scanner."))
     with client("director") as browser:
         day = today().isoformat()
         form = {"kind": "SICK", "start": day, "end": day}

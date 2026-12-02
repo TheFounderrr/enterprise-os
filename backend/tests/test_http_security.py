@@ -1,12 +1,14 @@
+import asyncio
 import secrets
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 from starlette.responses import Response
 
-from app import auth, http_security, seed
+from app import auth, http_security, mail, seed
 from app.config import security
 from app.main import app
 from app.security_config import load_security
@@ -56,6 +58,78 @@ def test_production_rejects_unsafe_databases(production_env, production_db):
                 production_db.set(password="password"), production_db.set(query={"sslmode": "require"})):
         with pytest.raises(ConfigurationError, match="PostgreSQL"):
             load_security(url, production_env)
+
+
+def test_demo_requires_edge_authentication_and_keeps_csrf(production_env, production_db):
+    edge = secrets.token_hex(32)
+    env = {**production_env, "APP_ENV": "demo", "DEMO_EDGE_KEY": edge,
+           "DEMO_MAIL_KEY": secrets.token_urlsafe(32), "DEMO_MAIL_SENDER": "office@example.com",
+           "DEMO_MAIL_RECIPIENTS": "fixture@example.com"}
+    with pytest.raises(ConfigurationError):
+        load_security(production_db, {**env, "DEMO_EDGE_KEY": ""})
+    settings = load_security(production_db, env)
+    assert settings.production and settings.smtp is None
+    assert not load_security(production_db, {**env, "APP_ENV": "production"}).demo_edge_key
+    demo = FastAPI()
+    demo.add_middleware(http_security.HttpSecurity, settings=settings)
+    demo.include_router(auth.router, prefix="/api")
+    with TestClient(demo, base_url=PUBLIC) as client:
+        headers = {"x-forwarded-proto": "https", "x-enterprise-client-ip": "192.0.2.123",
+                   "x-csrf-bootstrap": "1"}
+        assert client.get("/api/auth/csrf", headers=headers).status_code == 400
+        headers["x-enterprise-demo-edge"] = edge
+        for name, value in (("x-enterprise-demo-edge", edge), ("x-forwarded-proto", "https"),
+                            ("x-enterprise-client-ip", "192.0.2.124")):
+            assert client.get("/api/auth/csrf", headers=[*headers.items(), (name, value)]).status_code == 400
+        response = client.get("/api/auth/csrf", headers=headers)
+        assert response.status_code == 200
+        assert "__Host-enterprise_csrf=" in response.headers["set-cookie"]
+        assert "HttpOnly" in response.headers["set-cookie"] and "Secure" in response.headers["set-cookie"]
+        assert client.post("/api/auth/login", headers={**headers, "Origin": PUBLIC}).status_code == 403
+
+
+def test_demo_bounds_in_flight_requests():
+    from dataclasses import replace
+
+    async def exercise():
+        entered = asyncio.Queue()
+        release = asyncio.Event()
+        edge = secrets.token_hex(32)
+        demo = FastAPI()
+        demo.add_middleware(http_security.HttpSecurity,
+                            settings=replace(security, environment="demo", demo_edge_key=edge))
+
+        @demo.get("/api/auth/login")
+        async def work():
+            entered.put_nowait(True)
+            await release.wait()
+            return {"done": True}
+
+        headers = {"x-enterprise-demo-edge": edge, "x-forwarded-proto": "https",
+                   "x-enterprise-client-ip": "192.0.2.123"}
+        async with AsyncClient(transport=ASGITransport(app=demo), base_url=PUBLIC, headers=headers) as client:
+            path = "/api/auth/login"
+            pending = [asyncio.create_task(client.get(path)) for _ in range(2)]
+            try:
+                for _ in pending:
+                    await asyncio.wait_for(entered.get(), timeout=2)
+                assert (await client.get(path)).status_code == 503
+            finally:
+                release.set()
+                assert [response.status_code for response in await asyncio.gather(*pending)] == [200, 200]
+            assert (await client.get(path)).status_code == 200
+
+    asyncio.run(exercise())
+
+
+def test_demo_mail_denies_unlisted_recipient_before_network(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(mail, "security", SimpleNamespace(
+        demo_mail_key=secrets.token_urlsafe(32), demo_recipients=("fixture@example.com",),
+    ))
+    monkeypatch.setattr(mail, "build_opener", lambda *args: pytest.fail("Unexpected network call"))
+    assert not mail.send_link("outside@example.com", "Invitation", "invite", "fixture", 5)
 
 
 def test_production_seed_command_stops_before_database(monkeypatch):

@@ -21,6 +21,7 @@ CSRF_LIFETIME = 600
 JSON_LIMIT = 1024 * 1024
 FILE_LIMIT = 10 * 1024 * 1024
 MULTIPART_LIMIT = FILE_LIMIT + JSON_LIMIT
+DEMO_PASSWORD_PATHS = {"/api/auth/login", "/api/auth/reset", "/api/auth/invitations/accept", "/api/auth/password"}
 logger = logging.getLogger(__name__)
 
 
@@ -32,6 +33,8 @@ class HttpSecurity:
     def __init__(self, app, settings):
         self.app = app
         self.settings = settings
+        self.demo_in_flight = 0
+        self.demo_password_in_flight = 0
         self.session_cookie = settings.cookie_name("enterprise_session")
         self.anonymous_cookie = settings.cookie_name("enterprise_csrf")
         self.cors = CORSMiddleware(
@@ -94,8 +97,14 @@ class HttpSecurity:
         if not self.settings.production:
             return True
         try:
-            peer = ipaddress.ip_address(request.client.host) if request.client else None
-            trusted = peer is not None and any(peer in network for network in self.settings.trusted_proxies)
+            if self.settings.environment == "demo":
+                credentials = request.headers.getlist("x-enterprise-demo-edge")
+                trusted = (len(credentials) == 1 and credentials[0].isascii()
+                           and bool(self.settings.demo_edge_key)
+                           and hmac.compare_digest(credentials[0], self.settings.demo_edge_key))
+            else:
+                peer = ipaddress.ip_address(request.client.host) if request.client else None
+                trusted = peer is not None and any(peer in network for network in self.settings.trusted_proxies)
             if trusted and request.headers.getlist("x-forwarded-proto") == ["https"]:
                 # The edge replaces this header with one validated client IP.
                 forwarded = request.headers.getlist("x-enterprise-client-ip")
@@ -168,12 +177,27 @@ class HttpSecurity:
             await reject(400, "HTTPS required")
             return
         https = scope["scheme"] == "https"
+        demo = self.settings.environment == "demo"
+        password_request = demo and scope["path"] in DEMO_PASSWORD_PATHS
+        # Allow the workspace read fan-out while limiting simultaneous Argon2 work.
+        if demo and (self.demo_in_flight >= 16 or (password_request and self.demo_password_in_flight >= 2)):
+            await reject(503, "Demo temporarily busy")
+            return
+        if demo:
+            self.demo_in_flight += 1
+        if password_request:
+            self.demo_password_in_flight += 1
         try:
             await self.cors(scope, receive, secured_send)
         except Exception:
             logger.error("Unhandled HTTP application error")
             if not started:
                 await reject(500, "Internal server error")
+        finally:
+            if demo:
+                self.demo_in_flight -= 1
+            if password_request:
+                self.demo_password_in_flight -= 1
 
     async def dispatch(self, scope, receive, send):
         request = Request(scope)
