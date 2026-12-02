@@ -65,6 +65,12 @@ def test_demo_requires_edge_authentication_and_keeps_csrf(production_env, produc
     env = {**production_env, "APP_ENV": "demo", "DEMO_EDGE_KEY": edge,
            "DEMO_MAIL_KEY": secrets.token_urlsafe(32), "DEMO_MAIL_SENDER": "office@example.com",
            "DEMO_MAIL_RECIPIENTS": "fixture@example.com"}
+    with pytest.raises(ConfigurationError, match="channel_binding"):
+        load_security(production_db, env)
+    production_db = production_db.update_query_dict({"channel_binding": "require"})
+    for override in ({"sslrootcert": "untrusted.pem"}, {"channel_binding": "prefer"}):
+        with pytest.raises(ConfigurationError, match="channel_binding"):
+            load_security(production_db.update_query_dict(override), env)
     with pytest.raises(ConfigurationError):
         load_security(production_db, {**env, "DEMO_EDGE_KEY": ""})
     settings = load_security(production_db, env)

@@ -119,6 +119,9 @@ def load_security(url, env=None):
         if boolean(env, "APP_DEBUG", "false") or boolean(env, "DEMO_SEED", "false"):
             raise ConfigurationError("Production prohibits APP_DEBUG and DEMO_SEED.")
     if demo:
+        if (url.query.get("channel_binding") != "require"
+                or url.query.keys() - {"sslmode", "channel_binding"}):
+            raise ConfigurationError("Demo requires channel_binding=require and uses the bundled CA roots.")
         edge = env.get("DEMO_EDGE_KEY", "")
         mail = env.get("DEMO_MAIL_KEY", "")
         sender = env.get("DEMO_MAIL_SENDER", "")

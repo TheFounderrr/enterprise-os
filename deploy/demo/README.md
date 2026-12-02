@@ -8,7 +8,7 @@ This separate environment serves synthetic data only. Browser requests go to one
 - Vercel root is `frontend`. Set `DEMO_PROXY=1` at build and runtime, `DEMO_ORIGIN` to the exact canonical HTTPS URL, `DEMO_BACKEND` to the fixed HTTPS Render origin, and `DEMO_EDGE_KEY` to a generated 32-byte hex value. Keep the key server-side. Vercel provides `VERCEL` and `X-Vercel-Forwarded-For`. Before opening access, prove the provider replaces the latter with a single trusted client IP even when the incoming request sets a conflicting value.
 - Use the Render manifest as a template for a manually configured free Docker service. Use TCP health at the provider and test application readiness through the authenticated edge. Set `APP_ORIGIN` and `ALLOWED_ORIGINS` to the one Vercel HTTPS URL, `TRUSTED_HOSTS` to the exact Vercel and Render hostnames, separated by a comma. Use a separate 32-byte hex `CSRF_SECRET` and the same `DEMO_EDGE_KEY` as Vercel. Keep application access logging off. Audit provider logs for cookie, header and URL redaction before use.
 - Set `DEMO_MAIL_KEY` to a dedicated Brevo transactional API key, `DEMO_MAIL_SENDER` to an approved sender, and `DEMO_MAIL_RECIPIENTS` to at most ten comma-separated controlled mailbox aliases. Confirm the displayed sender and delivery to a controlled alias before handing out login access. Brevo may temporarily substitute a `brevosend.com` sender for addresses without an authenticated domain. Confirm that the account can deliver using a sender the operator already controls, within the free plan. The HTTP transport uses verified TLS and refuses redirects. The relay can see invitation links, so restrict account access and rotate its key after the demo.
-- Create a new Neon Free PostgreSQL 16 project. Use the direct hostname and trusted CA with `postgresql+psycopg` and `sslmode=verify-full` (use `sslrootcert=system` if supported by the exact client image). Verify wrong CA/hostname failures. Allocate separate strong migrator and non-owner runtime credentials. Use the migrator for Alembic, then verify head `0008` and grant only application CRUD and sequence privileges, readiness reads and append-only security/history access as documented in the repository. Test denial of DDL, audit mutation and truncation. Keep migration credentials out of Render and Vercel. Keep the original database entirely separate.
+- Create a new Neon Free PostgreSQL 16 project. Use the direct hostname and trusted CA with `postgresql+psycopg`, `sslmode=verify-full` and `channel_binding=require`. The demo engine supplies its pinned Certifi bundle and disallows URL overrides. Verify wrong CA/hostname failures. Allocate separate strong migrator and non-owner runtime credentials. Use the migrator for Alembic, then verify head `0008` and grant only application CRUD and sequence privileges, readiness reads and append-only security/history access as documented in the repository. Test denial of DDL, audit mutation and truncation. Keep migration credentials out of Render and Vercel. Keep the original database entirely separate.
 
 ## Promotion and acceptance
 
@@ -21,23 +21,17 @@ This separate environment serves synthetic data only. Browser requests go to one
 
 ## Database grants and recovery
 
-Use a fresh, dedicated database. The migration login owns the schema and tables. The runtime login must have no membership in the owner role or any role that can create databases or roles. Check inherited privileges on Neon before relying on a login created in the dashboard. Use the operator connection to apply the following grants after migration, with `demo_runtime` replaced by the actual runtime role.
+Use a fresh application schema. The limited migrator owns the objects it creates. Before running the launcher, verify the Neon project, branch, database and effective privileges, and confirm a recovery point. The operator must separately approve remote execution. On Windows, install the operator-only `keyring` tool through the approved environment. Configure the valid demo application settings in the process environment, then run:
 
-```sql
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO demo_runtime;
-GRANT SELECT ON alembic_version, companies, documents, document_content TO demo_runtime;
-GRANT SELECT, INSERT, UPDATE ON leave_settings, departments, users, projects, tasks,
-    requests, leave_entitlements, leave_usage, shifts, notifications TO demo_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON sessions, invitations, login_attempts TO demo_runtime;
-GRANT SELECT, INSERT ON security_events, audit_events, department_parent_changes,
-    leave_reviews, leave_commands TO demo_runtime;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO demo_runtime;
+```powershell
+python deploy/demo/migrate-neon.py --host <direct-neon-host> --database <approved-demo-db> --apply-0008
 ```
+
+The launcher requests only the migrator credential from Windows Credential Manager. Use the committed [runtime grants](runtime-grants.sql) as the migration object owner after confirming revision `0008`. Check inherited roles and PUBLIC privileges first. The grant script references application objects explicitly and does not touch `public.playing_with_neon`. Stock Alembic drift checking can report that unrelated table. Compare application metadata separately and preserve the table. Demo request detail still reads document metadata. Medical downloads return 404 after authorization and are audited without opening the content table.
 
 Exercise every demo workflow under the runtime login, including activation and leave approval. Check `pg_stat_ssl` for the runtime connection and test rejection with the wrong hostname and trust root. Before selecting a hosted endpoint, confirm PostgreSQL 16 is offered on the free plan. Store passwords outside command arguments, shell history and repository files.
 
-Use `pg_dump -Fc --no-owner --no-privileges` under the isolated maintenance credential. Encrypt the dump on the operator machine with a trusted tool and an operator-held key before transfer, verify the encrypted file's checksum, and keep a second encrypted copy. Restore with `pg_restore --exit-on-error --no-owner --no-privileges` into a separate empty database. Reapply role grants, verify head `0008`, and test login, audit permissions and a leave approval before accepting the restore. Pause the API before replacing a database or switching credentials.
+Use `pg_dump -Fc --no-owner --no-privileges --exclude-table=public.playing_with_neon` under the isolated maintenance credential. Encrypt the dump on the operator machine with a trusted tool and an operator-held key before transfer, verify the encrypted file's checksum, and keep a second encrypted copy. Restore with `pg_restore --single-transaction --exit-on-error --no-owner --no-privileges` into a separate empty database. Reapply role grants, verify head `0008`, and test login, audit permissions and a leave approval before accepting the restore. Pause the API before replacing a database or switching credentials.
 
 ## Capacity and integration checks
 

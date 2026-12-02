@@ -161,6 +161,16 @@ def test_hosted_profiles_disable_medical_uploads(workspace, monkeypatch, environ
             assert response.status_code == 403
 
 
+def test_demo_download_denied_before_document_lookup(workspace, monkeypatch):
+    from dataclasses import replace
+    from app import main
+
+    monkeypatch.setattr(main, "security", replace(main.security, environment="demo"))
+    monkeypatch.setattr(documents, "document_query", lambda *args: pytest.fail("Demo accessed medical data."))
+    with client("staff") as browser:
+        assert browser.get("/api/requests/1/document").status_code == 404
+
+
 def test_employees_and_tasks(workspace):
     ids, _ = workspace
     director, manager, staff, other = [client(role) for role in ("director", "manager", "staff", "other")]

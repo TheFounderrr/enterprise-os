@@ -449,6 +449,10 @@ def request_detail(key: int, db: DB, user: Actor):
 
 @api.get("/requests/{key}/document", dependencies=[auth.guard("documents.download")])
 def download(key: int, db: DB, user: Actor):
+    if security.environment == "demo":
+        record_event(db, Action.DOCUMENT_DOWNLOAD, user, outcome=Outcome.DENIED)
+        db.commit()
+        raise HTTPException(404, "Document unavailable")
     document = db.scalar(documents.document_query(user, key).where(Document.state == "AVAILABLE")
                          .with_for_update(read=True, of=Document))
     payload = db.get(DocumentContent, (user.company_id, document.id)) if document else None
