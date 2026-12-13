@@ -27,14 +27,16 @@ def demo_connect_args():
     return {"connect_timeout": 5, "gssencmode": "disable", "sslrootcert": certifi.where()}
 
 
-def migration_engine():
-    url = database_url()
-    mode = os.environ.get("APP_ENV")
-    if mode is None:
-        mode = dotenv_values(ROOT / ".env").get("APP_ENV")
-    mode = mode or "development"
+def operator_engine(url, mode):
     if mode not in ("development", "test", "production", "demo"):
         raise ConfigurationError("Invalid APP_ENV.")
     validate_database_url(url, mode)
     connect_args = demo_connect_args() if mode == "demo" else {}
     return create_engine(url, poolclass=NullPool, hide_parameters=True, connect_args=connect_args)
+
+
+def migration_engine():
+    mode = os.environ.get("APP_ENV")
+    if mode is None:
+        mode = dotenv_values(ROOT / ".env").get("APP_ENV")
+    return operator_engine(database_url(), mode or "development")

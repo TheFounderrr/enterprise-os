@@ -15,9 +15,21 @@ This separate environment serves synthetic data only. Browser requests go to one
 1. Review all changes, then require the seven existing GitHub checks on an explicitly approved deployment SHA. Disable provider automatic deployment and verify deployed checksums/commit metadata. Do not share the canonical URL until the operator has accepted the risks of public origins and the hosted acceptance tests pass.
 2. Run Alembic once from an approved operator environment with the isolated migration URL. Verify schema head and role privileges before starting the runtime.
 3. Verify direct Render calls with no edge credential are denied. Check host rejection, forwarded-header replacement, CSRF failure, session expiry/revocation, multiple Set-Cookie preservation, CSP hydration, no-store, malformed and oversized bodies, and refusal of sick requests and attachments. Exercise login throttling, concurrent and cold requests, DB quota and readiness. Existing DB-backed identity throttles and a 1 MiB request limit apply. Measure the 20-second upstream deadline against Render/Neon combined cold start. Avoid retrying mutations automatically.
-4. Run `python -m app.provision` from a trusted backend checkout using demo settings and the separate operator database credential. Use `--company`, `--director` and `--email` for the synthetic director and a controlled alias. Invite two synthetic HR reviewers, one manager and one employee using approved aliases. Create departments, a task and project, shifts and annual entitlements through normal API/UI actions. Run cross-year leave submission, return, resubmission and approval. Check notifications and legitimate security audit entries. Send instructor access privately and set an end date.
+4. Follow the hosted demo provisioning procedure below. Verify tenant isolation, cross-year leave submission, return, resubmission, approval, notifications and audit entries. Send instructor access privately and set an end date.
 5. Before updates, take an encrypted PostgreSQL custom-format logical backup and rehearse restore into a separate isolated database with recreated roles and grants. Keep earlier verified builds. Roll back images only when their expected migration head matches. Otherwise preserve current audit evidence and rehearse a coordinated restore or forward repair. Neon short restore history complements independent encrypted backups.
 6. On expiry, disable deployment access and invites, revoke accounts, rotate credentials and follow owner-approved audit retention and resource removal. Replacing a synthetic database is a separate operator action.
+
+## Hosted demo provisioning
+
+After separate owner approval, verify the direct endpoint, database, revision `0008`, grants and recovery point. Use a trusted Windows checkout with the backend dependencies and operator-only `keyring`. The tool requires an empty application tenant list. Leave the development seed disabled. The Windows credential named `EnterpriseOS-Neon-Demo` must belong to `enterprise_migrator_limited`.
+
+```powershell
+python deploy/demo/provision_hosted.py --host <direct-neon-host> --database <approved-demo-db> --provision-0008
+```
+
+Confirm the displayed host/database exactly. Each of the primary `north` and isolated `south` companies gets five active accounts. The login pattern is `<company>.<role>@demo.example` with roles `director`, `hr1`, `hr2`, `manager` and `employee`. These synthetic addresses cannot receive recovery mail. The tool verifies separate local Windows Credential Manager entries under `EnterpriseOS-Neon-Demo/accounts/<host>/<database>/<login>` before committing.
+
+Provisioning refuses existing tenants, users or conflicting credentials. A vault write failure rolls back the database and triggers cleanup of matching entries from that attempt. A process interruption or lost commit response can leave vault entries behind. Keep them until an operator privately verifies the database state and reconciles the entries. Never retry automatically or remove credentials for committed accounts.
 
 ## Database grants and recovery
 
