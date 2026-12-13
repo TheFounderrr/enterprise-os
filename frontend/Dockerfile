@@ -8,7 +8,7 @@ ARG BACKEND_URL=http://backend:8000
 RUN mkdir -p public && NEXT_STANDALONE=1 BACKEND_URL="$BACKEND_URL" npm run build
 
 FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS runtime
-RUN apk add --no-cache nodejs=24.22.3-r0 ca-certificates=20261020-r0 \
+RUN apk add --no-cache nodejs=24.24.0-r0 ca-certificates=20261020-r0 \
     busybox=1.37.0-r31 busybox-binsh=1.37.0-r31 ssl_client=1.37.0-r31 \
     libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
     && addgroup -S -g 1000 node \
