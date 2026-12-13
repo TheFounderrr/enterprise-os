@@ -51,8 +51,7 @@ with engine.connect() as connection:
         current_setting('server_version_num')::int BETWEEN 160000 AND 169999,
         has_schema_privilege(current_user, 'public', 'USAGE') AND
         has_schema_privilege(current_user, 'public', 'CREATE')''')).one()
-    if actual != expected or not connection.scalar(text(
-            'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()')):
+    if actual != expected or not connection.connection.driver_connection.pgconn.ssl_in_use:
         raise RuntimeError('Target or role verification failed')
     # Session lock survives the read-only transaction and protects cooperating launchers.
     if not connection.scalar(text('SELECT pg_try_advisory_lock(861629008)')):
