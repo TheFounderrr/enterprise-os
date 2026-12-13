@@ -14,6 +14,62 @@ ROLE = "enterprise_migrator_limited"
 SERVICE = "EnterpriseOS-Neon-Demo"
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 
+STAGES = {
+    10: "dependency imports",
+    11: "database configuration",
+    12: "verified PostgreSQL connection",
+    13: "target, role and client TLS verification",
+    14: "advisory lock acquisition",
+    15: "fresh-target verification",
+    16: "Alembic upgrade",
+    17: "revision verification",
+}
+
+MIGRATION_SCRIPT = """
+import sys
+
+stage = 10
+try:
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import text
+    from app.database_config import migration_engine
+    from app.models import Base
+
+    stage = 11
+    engine = migration_engine()
+    stage = 12
+    with engine.connect() as connection:
+        stage = 13
+        connection.execute(text('SET TRANSACTION READ ONLY'))
+        expected = ('enterprise_migrator_limited', engine.url.database, 'public', True, True)
+        actual = connection.execute(text('''SELECT current_user, current_database(), current_schema()::text,
+            current_setting('server_version_num')::int BETWEEN 160000 AND 169999,
+            has_schema_privilege(current_user, 'public', 'USAGE') AND
+            has_schema_privilege(current_user, 'public', 'CREATE')''')).one()
+        if actual != expected or not connection.connection.driver_connection.pgconn.ssl_in_use:
+            raise RuntimeError('Target or role verification failed')
+        stage = 14
+        # Session lock survives the read-only transaction and protects cooperating launchers.
+        if not connection.scalar(text('SELECT pg_try_advisory_lock(861629008)')):
+            raise RuntimeError('Another migration launcher holds the lock')
+        stage = 15
+        relations = set(connection.scalars(text('''SELECT relname FROM pg_class
+            JOIN pg_namespace ON pg_namespace.oid = relnamespace WHERE nspname = 'public' ''')))
+        if (set(Base.metadata.tables) | {'alembic_version'}) & relations:
+            raise RuntimeError('Target contains existing application objects')
+        stage = 16
+        connection.rollback()
+        config = Config('alembic.ini')
+        config.attributes['connection'] = connection
+        command.upgrade(config, '0008')
+        stage = 17
+        if connection.scalar(text('SELECT version_num FROM public.alembic_version')) != '0008':
+            raise RuntimeError('Unexpected migration revision')
+except Exception:
+    sys.exit(stage)
+"""
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -31,46 +87,23 @@ def main():
         from keyring.backends.Windows import WinVaultKeyring
 
         password = WinVaultKeyring().get_password(SERVICE, ROLE)
-        if not password:
-            parser.exit(1, "Migrator credential unavailable.\n")
+    except Exception:
+        parser.exit(1, "Migration failed during migrator credential retrieval.\n")
+    if not password:
+        parser.exit(1, "Migrator credential unavailable.\n")
+
+    try:
         url = URL.create("postgresql+psycopg", ROLE, password, args.host, 5432, args.database,
                          {"sslmode": "verify-full", "channel_binding": "require"})
         env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PG")}
         env.update(APP_ENV="demo", DATABASE_URL=url.render_as_string(hide_password=False))
-        script = """
-from alembic import command
-from alembic.config import Config
-from sqlalchemy import text
-from app.config import engine
-from app.models import Base
-
-with engine.connect() as connection:
-    connection.execute(text('SET TRANSACTION READ ONLY'))
-    expected = ('enterprise_migrator_limited', engine.url.database, 'public', True, True)
-    actual = connection.execute(text('''SELECT current_user, current_database(), current_schema()::text,
-        current_setting('server_version_num')::int BETWEEN 160000 AND 169999,
-        has_schema_privilege(current_user, 'public', 'USAGE') AND
-        has_schema_privilege(current_user, 'public', 'CREATE')''')).one()
-    if actual != expected or not connection.connection.driver_connection.pgconn.ssl_in_use:
-        raise RuntimeError('Target or role verification failed')
-    # Session lock survives the read-only transaction and protects cooperating launchers.
-    if not connection.scalar(text('SELECT pg_try_advisory_lock(861629008)')):
-        raise RuntimeError('Another migration launcher holds the lock')
-    relations = set(connection.scalars(text('''SELECT relname FROM pg_class
-        JOIN pg_namespace ON pg_namespace.oid = relnamespace WHERE nspname = 'public' ''')))
-    if (set(Base.metadata.tables) | {'alembic_version'}) & relations:
-        raise RuntimeError('Target contains existing application objects')
-    connection.rollback()
-    command.upgrade(Config('alembic.ini'), '0008')
-    if connection.scalar(text('SELECT version_num FROM public.alembic_version')) != '0008':
-        raise RuntimeError('Unexpected migration revision')
-"""
-        result = subprocess.run([sys.executable, "-c", script], cwd=BACKEND, env=env,
+        result = subprocess.run([sys.executable, "-c", MIGRATION_SCRIPT], cwd=BACKEND, env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     except Exception:
-        parser.exit(1, "Migration launcher failed before completion. Verify target state privately.\n")
+        parser.exit(1, "Migration launcher failed during child process startup.\n")
     if result.returncode:
-        parser.exit(1, "Migration or preflight failed. Verify target state before retrying.\n")
+        stage = STAGES.get(result.returncode, "child process execution")
+        parser.exit(1, f"Migration failed during {stage}. Verify target state privately.\n")
     print("Migration verified at revision 0008.")
 
 

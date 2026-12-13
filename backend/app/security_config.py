@@ -5,6 +5,7 @@ import secrets
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from .database_config import validate_database_url
 from .settings import ConfigurationError
 
 DNS_HOST = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -110,18 +111,10 @@ def load_security(url, env=None):
         if (not re.fullmatch(r"[0-9a-fA-F]{64}", key) or len(set(key.lower())) < 12
                 or len(set(blocks)) != 8):
             raise ConfigurationError("Production requires CSRF_SECRET generated with secrets.token_hex(32).")
-        password = url.password or ""
-        if (url.drivername != "postgresql+psycopg" or not all((url.host, url.database, url.username))
-                or url.username.lower() == "postgres" or len(password) < 24 or len(set(password)) < 8
-                or url.query.get("sslmode") != "verify-full"
-                or {"host", "hostaddr", "user", "password", "dbname", "service", "options"} & url.query.keys()):
-            raise ConfigurationError("Production requires a dedicated PostgreSQL account and verify-full TLS.")
+        validate_database_url(url, mode)
         if boolean(env, "APP_DEBUG", "false") or boolean(env, "DEMO_SEED", "false"):
             raise ConfigurationError("Production prohibits APP_DEBUG and DEMO_SEED.")
     if demo:
-        if (url.query.get("channel_binding") != "require"
-                or url.query.keys() - {"sslmode", "channel_binding"}):
-            raise ConfigurationError("Demo requires channel_binding=require and uses the bundled CA roots.")
         edge = env.get("DEMO_EDGE_KEY", "")
         mail = env.get("DEMO_MAIL_KEY", "")
         sender = env.get("DEMO_MAIL_SENDER", "")
