@@ -3,12 +3,14 @@
 import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
-import { Bell, Building2, CalendarDays, CheckSquare, ChevronDown, ClipboardList, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, Network, Plus, Search, Sun, Users, X } from "lucide-react";
+import { Bell, Building2, CalendarDays, CheckSquare, ChevronDown, ClipboardList, FolderKanban, LayoutDashboard, LogOut, Menu, Network, Plus, Search, Users, X } from "lucide-react";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { api, dateKey, dateText, labels, offset, type Department, type Employee, type Note, type Overview, type Project, type RequestRow, type Task, type User } from "./data";
 import { Avatar, Dialog, Empty, Field, Loading } from "./ui";
+import { Button, Card, FormField, Input } from "./foundation";
+import { ThemeSwitch } from "./theme";
 import RoleDashboard from "./role-dashboard";
 import { Section } from "./sections";
 import { Editor } from "./editor";
@@ -29,10 +31,10 @@ const welcome = {DIRECTOR:"Панель директора", HR:"Панель HR
 const loginSchema = z.object({email:z.string().email("Введите корректный email"),password:z.string()});
 
 function Brand() {
-  return <div className="brand"><span className="brand-mark"><i/><i/></span><div><b>Enterprise OS</b><small>Рабочее пространство</small></div></div>;
+  return <div className="brand"><span className="brand-mark" aria-hidden="true"/><div><b>Enterprise OS</b><small>Рабочее пространство</small></div></div>;
 }
 
-function SignIn({done, theme, toggle}: {done:()=>void; theme: string; toggle:()=>void}) {
+function SignIn({done}: {done:()=>void}) {
   const [mode,setMode] = useState<"login"|"recover"|"reset"|"invite">("login");
   const [token,setToken] = useState("");
   const [error,setError] = useState("");
@@ -53,16 +55,16 @@ function SignIn({done, theme, toggle}: {done:()=>void; theme: string; toggle:()=
       if (mode === "invite") { await api("/auth/invitations/accept","POST",{token,password}); setToken(""); setMode("login"); setMessage("Учётная запись активирована. Войдите с новым паролем."); }
     } catch (e) {setError((e as Error).message);}
   }
-  return <main className="login"><button className="icon login-theme" onClick={toggle} aria-label="Сменить тему">{theme === "light" ? <Moon/> : <Sun/>}</button>
-    <section className="login-card"><Brand/><h1>{mode === "login" ? "Вход в систему" : mode === "recover" ? "Восстановление доступа" : mode === "invite" ? "Активация учётной записи" : "Новый пароль"}</h1>
+  return <main className="login"><ThemeSwitch className="login-theme"/>
+    <Card className="login-card"><Brand/><h1>{mode === "login" ? "Вход в систему" : mode === "recover" ? "Восстановление доступа" : mode === "invite" ? "Активация учётной записи" : "Новый пароль"}</h1>
       <form onSubmit={mode === "reset" || mode === "invite" ? (e:FormEvent<HTMLFormElement>) => {e.preventDefault(); void send("",String(new FormData(e.currentTarget).get("new")));} : handleSubmit(v => send(v.email,v.password))}>
-        {(mode === "login" || mode === "recover") && <Field label="Email"><input {...register("email")} type="email" autoComplete="username" required/></Field>}
-        {mode === "login" && <Field label="Пароль"><input {...register("password")} type="password" autoComplete="current-password" required/></Field>}
-        {(mode === "reset" || mode === "invite") && <Field label="Новый пароль"><input name="new" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></Field>}
-        {(error || errors.email) && <p className="error" role="alert">{error || errors.email?.message}</p>}{message && <p role="status">{message}</p>}
-        <button className="primary" disabled={isSubmitting}>{mode === "login" ? "Войти" : mode === "recover" ? "Отправить ссылку" : mode === "invite" ? "Активировать" : "Сохранить пароль"}</button>
-      </form><button className="text-link" onClick={() => {setMode(mode === "login" ? "recover" : "login");setError("");setMessage("");}}>{mode === "login" ? "Забыли пароль?" : "Вернуться ко входу"}</button>
-    </section></main>;
+        {(mode === "login" || mode === "recover") && <FormField label="Email" error={errors.email?.message}><Input {...register("email")} type="email" autoComplete="username" required/></FormField>}
+        {mode === "login" && <FormField label="Пароль"><Input {...register("password")} type="password" autoComplete="current-password" required/></FormField>}
+        {(mode === "reset" || mode === "invite") && <FormField label="Новый пароль"><Input name="new" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></FormField>}
+        {error && <p className="error" role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+        <Button type="submit" loading={isSubmitting}>{mode === "login" ? "Войти" : mode === "recover" ? "Отправить ссылку" : mode === "invite" ? "Активировать" : "Сохранить пароль"}</Button>
+      </form><Button variant="link" onClick={() => {setMode(mode === "login" ? "recover" : "login");setError("");setMessage("");}}>{mode === "login" ? "Забыли пароль?" : "Вернуться ко входу"}</Button>
+    </Card></main>;
 }
 
 export default function Workspace() {
@@ -75,7 +77,6 @@ export default function Workspace() {
   const [identityLink,setIdentityLink] = useState(false);
   const [error,setError] = useState("");
   const [boot,setBoot] = useState("");
-  const [theme,setTheme] = useState("dark");
   const [sidebar,setSidebar] = useState(false);
   const [popup,setPopup] = useState("");
   const [editor,setEditor] = useState("");
@@ -107,13 +108,10 @@ export default function Workspace() {
     const fragment = new URLSearchParams(window.location.hash.slice(1));
     setIdentityLink(Boolean(fragment.get("invite") || fragment.get("reset")));
     void loadUser();
-    setTheme(localStorage.getItem("enterprise-theme") === "light" ? "light" : "dark");
     const expired = () => {setUser(null);setEditor("");setPopup("");};
     window.addEventListener("session-expired",expired);
     return () => window.removeEventListener("session-expired",expired);
   },[loadUser]);
-  useEffect(() => {document.documentElement.dataset.theme = theme;},[theme]);
-  const toggle = () => {const value = theme === "light" ? "dark" : "light"; localStorage.setItem("enterprise-theme",value);setTheme(value);};
   const userId = user?.id;
   const filtersKey = [userId,start,end,department,revision].join("|");
   useEffect(() => {
@@ -154,9 +152,9 @@ export default function Workspace() {
   },[]);
   function refresh() {setRevision(r => r + 1);void loadUser();}
   function open(kind: string, row?: RequestRow) {setEditRow(row);setEditor(kind);setPopup("");}
-  if (boot) return <main className="login"><section className="login-card"><Brand/><p role="alert">{boot}</p><button className="primary" onClick={loadUser}>Повторить</button></section></main>;
+  if (boot) return <main className="login"><Card className="login-card"><Brand/><p role="alert">{boot}</p><button className="primary" onClick={loadUser}>Повторить</button></Card></main>;
   if (user === undefined) return <Loading/>;
-  if (!user || identityLink) return <SignIn done={() => {setIdentityLink(false);setUser(undefined);setOverview(undefined);setPeople([]);setProjects([]);setTasks([]);setRequests([]);setNotes([]);setDepartments([]);setStart("");setEnd("");setDepartment("");refresh();router.replace("/");}} theme={theme} toggle={toggle}/>;
+  if (!user || identityLink) return <SignIn done={() => {setIdentityLink(false);setUser(undefined);setOverview(undefined);setPeople([]);setProjects([]);setTasks([]);setRequests([]);setNotes([]);setDepartments([]);setStart("");setEnd("");setDepartment("");refresh();router.replace("/");}}/>;
   const director = user.role === "DIRECTOR";
   const hr = user.role === "HR";
   const manager = user.role === "MANAGER";
@@ -169,7 +167,7 @@ export default function Workspace() {
   const ordered = groups.flatMap(([,rows])=>rows);
   return <div className="app-shell">
     {sidebar && <button className="scrim" aria-label="Закрыть меню" onClick={() => setSidebar(false)}/>}
-    <aside className={"sidebar " + (sidebar ? "sidebar-open" : "")}><Link href="/" aria-label="Enterprise OS — обзор"><Brand/></Link>
+    <aside className={"sidebar " + (sidebar ? "sidebar-open" : "")}><Link href="/" title="Обзор"><Brand/></Link>
       <nav aria-label="Разделы"><p className="nav-label">РАБОЧАЯ ОБЛАСТЬ</p>{nav.map(([href,name]) => {
         const Icon = menu.find(([key])=>key===href)?.[2] || (href === "/profile" ? Users : CalendarDays);
         return <Link key={href} href={href} className={href === "/" + section ? "active" : ""} aria-current={href === "/" + section ? "page" : undefined}><Icon size={19}/><span>{name}</span>{href === "/requests" && hr && requests.filter(r=>r.status === "PENDING").length > 0 && <small>{requests.filter(r=>r.status === "PENDING").length}</small>}</Link>;
@@ -192,8 +190,8 @@ export default function Workspace() {
       <div className="top-actions">
         <button className="primary create" onClick={() => setPopup(popup === "create" ? "" : "create")} aria-expanded={popup === "create"} aria-label="Создать"><Plus size={18}/><span>Создать</span></button>
         <button className="icon bell" aria-label={unread ? "Уведомления, новых: " + unread : "Уведомления"} onClick={() => setPopup(popup === "notes" ? "" : "notes")} aria-expanded={popup === "notes"}><Bell size={20}/>{unread > 0 && <i/>}</button>
-        <button className="icon" aria-label="Сменить тему" onClick={toggle}>{theme === "light" ? <Moon size={19}/> : <Sun size={19}/>}</button>
-        <button className="account" onClick={() => setPopup(popup === "user" ? "" : "user")} aria-label="Меню профиля" aria-expanded={popup === "user"}><Avatar name={user.name}/><span><b>{user.name}</b><small>{labels[user.role]}</small></span><ChevronDown size={15}/></button>
+        <ThemeSwitch/>
+        <button className="account" onClick={() => setPopup(popup === "user" ? "" : "user")} aria-expanded={popup === "user"}><span className="sr-only">Меню профиля</span><Avatar name={user.name}/><span><b>{user.name}</b><small>{labels[user.role]}</small></span><ChevronDown size={15}/></button>
         {popup === "create" && <div className="popover">{(director || manager) && <button onClick={() => open("task")}>Новая задача</button>}{director && <button onClick={() => open("project")}>Новый проект</button>}{(director || hr) && <><button onClick={() => open("employee")}>Добавить сотрудника</button><button onClick={() => open("department")}>Создать отдел</button></>}<button onClick={() => open("LEAVE")}>Заявление на отпуск</button><button onClick={() => open("SICK")}>Оформить больничный</button></div>}
         {popup === "notes" && <div className="popover notes"><div className="panel-head"><h2>Уведомления</h2><button className="icon" aria-label="Закрыть" onClick={() => setPopup("")}><X size={17}/></button></div>{notes.length ? notes.map(n => <button key={n.id} disabled={n.read} onClick={async () => {try {await api("/notifications/" + n.id,"PATCH");setNotes(rows => rows.map(item => item.id === n.id ? {...item,read:true} : item));} catch(e) {setError((e as Error).message);}}}>{!n.read && <i/>}<span>{n.message}<small>{dateText(n.created_at)}{!n.read && " · Отметить прочитанным"}</small></span></button>) : <Empty>Нет уведомлений</Empty>}</div>}
         {popup === "user" && <div className="popover"><Link href="/profile">Мой профиль</Link><button onClick={async () => {try {await api("/auth/logout","POST");setPopup("");setUser(null);router.replace("/");} catch(e) {setError((e as Error).message);}}}><LogOut size={17}/>Выйти</button></div>}

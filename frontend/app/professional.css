@@ -1,14 +1,12 @@
 /* Role workspaces and shared surfaces */
-:root { --side:#0f172a; --line:#26364c; --text:#f8fafc; --accent-hover:#3b82f6; --surface-hover:#17253b; }
-:root[data-theme=light] { --surface-hover:#eff5ff; }
-.topbar { box-shadow:0 1px 2px #07132612; }
+.topbar { box-shadow:var(--elevation-1); }
 .content { max-width:1560px; }
-.page-head h1 { font-size:clamp(1.65rem,3vw,2.35rem); }
+.page-head h1 { font:var(--type-h1);letter-spacing:-.03em; }
 .eyebrow { letter-spacing:.035em; }
 .work-grid { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); gap:15px; min-width:0; }
 .work-grid > section { min-width:0; }
-.metric-link { display:block; min-width:0; border-radius:14px; }
-.metric-link .stat { height:100%; transition:border-color .16s,background .16s; }
+.metric-link { display:block; min-width:0; border-radius:var(--radius-lg); }
+.metric-link .stat { height:100%; transition:border-color var(--motion-normal), background var(--motion-normal); }
 .metric-link:hover .stat { border-color:var(--link); background:var(--surface-hover); }
 .work-row { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; padding:10px 0; border-bottom:1px solid var(--line); }
 .work-row:last-child { border-bottom:0; }

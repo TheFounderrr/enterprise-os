@@ -21,7 +21,7 @@ type Props = {
 };
 
 function Metric({href,title,value,detail,icon,color}: {href:string;title:string;value:ReactNode;detail?:string;icon:ReactNode;color?:string}) {
-  return <Link className="metric-link" href={href} aria-label={[title,value,detail].filter(value=>typeof value==="number" || typeof value==="string").join(" · ")}><Stat {...{title,value,detail,icon,color}}/></Link>;
+  return <Link className="metric-link" href={href}><Stat {...{title,value,detail,icon,color}}/></Link>;
 }
 
 function TaskRows({items}: {items:Task[]}) {

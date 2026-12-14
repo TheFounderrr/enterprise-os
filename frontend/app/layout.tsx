@@ -1,11 +1,45 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+import localFont from "next/font/local";
+import { ThemeProvider } from "@/components/theme";
+import "./foundation/tokens.css";
 import "./style.css";
 import "./professional.css";
+import "./foundation/components.css";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = { title: "Enterprise OS v0.5.0-preview.1", description: "Управление компанией" };
+const geist = localFont({
+  src: "./foundation/Geist-Variable.woff2",
+  weight: "100 900",
+  variable: "--geist",
+  display: "swap",
+});
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="ru" suppressHydrationWarning><body>{children}</body></html>;
+export const metadata: Metadata = {
+  title: "Enterprise OS v0.5.0-preview.1",
+  description: "Управление компанией",
+  icons: { icon: { url: "/register.svg", type: "image/svg+xml", sizes: "any" } },
+};
+
+// Static text only. Resolve the existing preference before the body can paint.
+const bootstrap = `(() => {
+  let mode = 'dark';
+  try {
+    const saved = localStorage.getItem('enterprise-theme');
+    if (saved === 'light' || saved === 'system') mode = saved;
+  } catch {}
+  const root = document.documentElement;
+  root.dataset.themeMode = mode;
+  root.dataset.theme = mode === 'system'
+    ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : mode;
+})();`;
+
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const policy = (await headers()).get("content-security-policy");
+  const nonce = policy?.match(/'nonce-([^']+)'/)?.[1];
+  return <html lang="ru" className={geist.variable} suppressHydrationWarning>
+    <head><script id="enterprise-theme-init" nonce={nonce}>{bootstrap}</script></head>
+    <body><ThemeProvider>{children}</ThemeProvider></body>
+  </html>;
 }

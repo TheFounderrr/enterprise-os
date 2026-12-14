@@ -33,5 +33,5 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 export function Stat({ title, value, icon, detail, color = "blue" }: {title:string; value: ReactNode; icon:ReactNode; detail?:string; color?:string}) {
-  return <article className="stat"><span className={"tile " + color}>{icon}</span><div><p>{title}</p><strong>{value}</strong>{detail && <small>{detail}</small>}</div></article>;
+  return <div className="stat"><span className={"tile " + color}>{icon}</span><div><p>{title}</p><strong>{value}</strong>{detail && <small>{detail}</small>}</div></div>;
 }
