@@ -1,10 +1,17 @@
 export type Role = "DIRECTOR" | "HR" | "MANAGER" | "EMPLOYEE";
 export type Employee = { id: number; name: string; role: Role; department_id: number; manager_id: number | null; position: string; status: "INVITED" | "ACTIVE" | "DEACTIVATED"; working_status?: string };
-export type User = Employee & { email: string; phone: string; leave_days: number; company: string; demo: boolean; manager: string | null };
+export type User = Employee & { email: string; phone: string; leave_days: number | null; company: string; demo: boolean; manager: string | null };
 export type Department = { id: number; name: string };
 export type Project = { id: number; name: string; description: string; deadline: string; progress: number; status: string; department_id: number; task_count: number; overdue_count: number; assignee_ids: number[] };
 export type Task = { id: number; name: string; description: string; deadline: string; status: string; priority: string; user_id: number; project_id: number };
-export type RequestRow = { id: number; user_id: number; kind: "LEAVE" | "SICK"; subtype: string; start: string; end: string; status: string };
+export type RequestRow = { id: number; user_id: number; kind: "LEAVE" | "SICK"; subtype: string; start: string; end: string; status: string; revision: number };
+export type LeaveBalance = {year:number; state:"ESTABLISHED" | "UNRESOLVED" | "QUARANTINED"; entitlement:number|null; recorded_usage:number; remaining:number|null};
+export type LeaveReview = {id:number; revision:number; reviewer_id:number; start:string; end:string; outcome:string; reason:string; created_at:string};
+export function leaveCommand(key:string, revision?:number): Headers {
+  const headers = new Headers({"Idempotency-Key":key});
+  if (revision !== undefined) headers.set("X-Request-Revision",String(revision));
+  return headers;
+}
 export type Shift = { id: number; user_id: number; day: string; kind: string };
 export type Schedule = { shifts: Shift[]; absences: { id: number; user_id: number; start: string; end: string; kind?: string }[] };
 export type Note = { id: number; message: string; read: boolean; created_at: string };
@@ -52,9 +59,9 @@ function csrfToken() {
   return pendingCsrf;
 }
 
-export async function api<T>(path: string, method = "GET", data?: object) {
+export async function api<T>(path: string, method = "GET", data?: object, extraHeaders?: HeadersInit) {
   const form = data instanceof FormData;
-  const headers = new Headers();
+  const headers = new Headers(extraHeaders);
   if (data && !form) headers.set("Content-Type", "application/json");
   if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) {
     headers.set("X-CSRF-Token", await csrfToken());

@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select
@@ -27,21 +27,6 @@ def task(item):
 def history(db, user, subject):
     query = history_events(user, subject).order_by(Event.id)
     return [record(row, "actor_id", "action", "detail", "created_at") for row in db.scalars(query)]
-
-
-def remaining(db, user, applicant):
-    rows = db.scalars(visible(Request, user).where(Request.user_id == applicant.id,
-                      Request.kind == "LEAVE", Request.subtype == "ANNUAL", Request.status == "APPROVED"))
-    year = today().year
-    first, last = date(year, 1, 1), date(year, 12, 31)
-    used = sum(max(0, (min(last, date.fromisoformat(row.end)) -
-                      max(first, date.fromisoformat(row.start))).days + 1) for row in rows)
-    return max(0, applicant.leave_days - used)
-
-
-def span_days(start, end):
-    year = today().year
-    return max(0, (min(date(year, 12, 31), end) - max(date(year, 1, 1), start)).days + 1)
 
 
 def absence(db, user, employee_ids, start, end):

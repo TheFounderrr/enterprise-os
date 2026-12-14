@@ -5,7 +5,8 @@ const config = {
   devIndicators: false,
   experimental: { cpus: 2, middlewareClientMaxBodySize: "12mb" },
   async rewrites() {
-    return [{ source: "/api/:path*", destination: backend + "/api/:path*" }];
+    if (process.env.DEMO_PROXY === "1") return [];
+    return {beforeFiles: [{ source: "/api/:path*", destination: backend + "/api/:path*" }]};
   },
 };
 export default config;

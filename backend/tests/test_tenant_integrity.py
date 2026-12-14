@@ -31,6 +31,15 @@ class HistoricalBase(DeclarativeBase):
     pass
 
 
+class HistoricalDepartment(HistoricalBase):
+    __tablename__ = "departments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int]
+    name: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class HistoricalDocument(HistoricalBase):
     __tablename__ = "documents"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -38,6 +47,21 @@ class HistoricalDocument(HistoricalBase):
     request_id: Mapped[int]
     media: Mapped[str] = mapped_column(String(30))
     content: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class HistoricalRequest(HistoricalBase):
+    __tablename__ = "requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int]
+    user_id: Mapped[int]
+    kind: Mapped[str]
+    subtype: Mapped[str] = mapped_column(default="")
+    start: Mapped[str]
+    end: Mapped[str]
+    status: Mapped[str] = mapped_column(default="PENDING")
+    comment: Mapped[str] = mapped_column(default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -99,7 +123,7 @@ def two_companies(postgres_schema, migrate):
             company = Company(name=label)
             db.add(company)
             db.flush()
-            department = Department(company_id=company.id, name="Synthetic department")
+            department = HistoricalDepartment(company_id=company.id, name="Synthetic department")
             db.add(department)
             db.flush()
             manager = historical_user(db, company_id=company.id, department_id=department.id, name="Synthetic manager",
@@ -167,7 +191,7 @@ def test_preflight_counts_and_failed_upgrade_preserve_legacy_data(postgres_schem
         db.execute(update(User).where(User.id == employee.id).values(
             department_id=other_department.id, manager_id=other_manager.id, role="UNKNOWN"))
         db.execute(update(Project).where(Project.id == project.id).values(department_id=other_department.id))
-        request = Request(company_id=company.id, user_id=other_employee.id,
+        request = HistoricalRequest(company_id=company.id, user_id=other_employee.id,
                           kind="LEAVE", start="2030-01-01", end="2030-01-01")
         db.add(request)
         db.flush()
@@ -213,9 +237,9 @@ def legacy_links(postgres_schema, migrate, two_companies):
     other_company, other_department, other_manager, other_employee, other_project = beta
     migrate("upgrade", "0002")
     with Session(engine, expire_on_commit=False) as db, db.begin():
-        request = Request(company_id=company.id, user_id=employee.id, kind="LEAVE",
+        request = HistoricalRequest(company_id=company.id, user_id=employee.id, kind="LEAVE",
                           start="2030-01-01", end="2030-01-01")
-        other_request = Request(company_id=other_company.id, user_id=other_employee.id, kind="LEAVE",
+        other_request = HistoricalRequest(company_id=other_company.id, user_id=other_employee.id, kind="LEAVE",
                                 start="2030-01-01", end="2030-01-01")
         db.add_all([request, other_request])
         db.flush()
@@ -327,7 +351,7 @@ def test_existing_unique_keys_and_non_cascading_deletes(postgres_schema, migrate
     with engine.connect() as connection:
         schema = inspect(connection)
         for table, columns in (
-            ("companies", ["name"]), ("departments", ["company_id", "name"]), ("users", ["email"]),
+            ("companies", ["name"]), ("users", ["email"]),
         ):
             assert columns in [key["column_names"] for key in schema.get_unique_constraints(table)]
         for link in tenant_preflight.TENANT_LINKS:

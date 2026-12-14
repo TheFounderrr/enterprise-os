@@ -5,7 +5,8 @@ from sqlalchemy import select
 
 from .auth import hasher
 from .config import Database
-from .models import Company, Department, Notification, Project, Request, Shift, Task, User
+from .annual_leave import allocations
+from .models import Company, Department, LeaveEntitlement, LeaveUsage, Notification, Project, Request, Shift, Task, User
 from .services import today
 
 
@@ -49,6 +50,10 @@ def main():
             person("timur", "Тимур Асанов", "EMPLOYEE", construction, "Мастер участка", manager),
             person("dana", "Дана Жумабаева", "EMPLOYEE", construction, "Сметчик", manager),
         ]
+        for user in [director, hr, manager, *staff]:
+            for year in (day.year, day.year + 1):
+                db.add(LeaveEntitlement(company_id=company.id, user_id=user.id, year=year, days=24))
+        db.flush()
         projects = [
             add(Project, name="ЖК «River Park»", description="Строительство жилого комплекса, Алматы",
                 department_id=construction.id, deadline=(day + timedelta(days=32)).isoformat()),
@@ -73,8 +78,12 @@ def main():
                     kind=["DAY", "DAY", "NIGHT", "OFF"][(offset + index) % 4])
         for index, user in enumerate(staff):
             start = day + timedelta(days=index * 3)
-            add(Request, user_id=user.id, kind="LEAVE", subtype="ANNUAL", start=start.isoformat(),
-                end=(start + timedelta(days=2)).isoformat(), status="APPROVED" if index == 0 else "PENDING")
+            end = start + timedelta(days=2)
+            request = add(Request, user_id=user.id, kind="LEAVE", subtype="ANNUAL", start=start.isoformat(),
+                          end=end.isoformat(), status="APPROVED" if index == 0 else "PENDING")
+            if request.status == "APPROVED":
+                for year, days in allocations(start, end):
+                    db.add(LeaveUsage(company_id=company.id, user_id=user.id, request_id=request.id, year=year, days=days))
             add(Notification, user_id=user.id, message="Демонстрационная учётная запись готова к работе")
         add(Notification, user_id=hr.id, message="В очереди есть новые заявления")
     print("Demo data installed.")

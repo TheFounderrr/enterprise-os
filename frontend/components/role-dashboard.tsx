@@ -113,7 +113,7 @@ function EmployeeWorkspace({data,user,requests,notes,department,open}:Props) {
     <div className="stats">
       <Metric href="/tasks?status=active" title="Мои активные задачи" value={c.active} detail={c.today+" со сроком сегодня"} icon={<BriefcaseBusiness/>}/>
       <Metric href="/tasks?status=COMPLETED" title="Выполнено" value={c.completed} color="green" icon={<CheckSquare/>}/>
-      <Metric href="/requests" title="Остаток отпуска" value={user.leave_days+" дн."} color="violet" icon={<CalendarDays/>}/>
+      <Metric href="/requests" title="Остаток отпуска" value={user.leave_days === null ? "Не установлен" : user.leave_days+" дн."} color="violet" icon={<CalendarDays/>}/>
       <Metric href="/schedule" title="Ближайшая смена" value={data.next_shift ? dateText(data.next_shift.day) : "—"} detail={data.next_shift ? labels[data.next_shift.kind] : undefined} icon={<Clock3/>}/>
     </div>
     <div className="work-grid"><Panel title="Мои задачи на сегодня" action={all("/tasks?due=today","Мои задачи")}><TaskRows items={data.due_today}/></Panel><Panel title="Сегодня в графике" action={all("/schedule","Мой график")}><div className="shift-spotlight"><CalendarDays size={28}/><div><b>{dateText(data.today)}</b><p>{data.working_status==="ABSENT" ? "Подтверждённое отсутствие" : data.today_shift ? labels[data.today_shift.kind] : "Смена не назначена"}</p></div></div></Panel></div>

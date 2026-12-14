@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Company, Department, Document, DocumentContent, Event, Notification, Project, Request, Shift, Task, User
 from app.policy import DIRECTOR, EMPLOYEE, HR, MANAGER, TenantContext, authorize, visible
-from test_tenant_integrity import HistoricalDocument, historical_user, migrate, postgres_schema
+from test_tenant_integrity import HistoricalDepartment, HistoricalDocument, HistoricalRequest, historical_user, migrate, postgres_schema
 
 ROLES = (DIRECTOR, HR, MANAGER, EMPLOYEE)
 
@@ -47,7 +47,8 @@ def authorization_workspace(postgres_schema, migrate, monkeypatch, request):
             company = Company(name=suffix)
             db.add(company)
             db.flush()
-            dept = Department(company_id=company.id, name=f"Department-{suffix}")
+            department_model = Department if revision == "head" else HistoricalDepartment
+            dept = department_model(company_id=company.id, name=f"Department-{suffix}")
             db.add(dept)
             db.flush()
             project = Project(company_id=company.id, department_id=dept.id, name=f"Project-{suffix}",
@@ -68,10 +69,11 @@ def authorization_workspace(postgres_schema, migrate, monkeypatch, request):
                     user = historical_user(db, **fields)
                 task = Task(company_id=company.id, project_id=project.id, user_id=user.id,
                             name=f"Task-{role}-{suffix}", description="", priority="LOW", deadline=day)
-                sick = Request(company_id=company.id, user_id=user.id, kind="SICK", start=day,
+                request_model = Request if revision == "head" else HistoricalRequest
+                sick = request_model(company_id=company.id, user_id=user.id, kind="SICK", start=day,
                                end=day, status="APPROVED")
                 leave_day = (today() + timedelta(days=2)).isoformat()
-                leave = Request(company_id=company.id, user_id=user.id, kind="LEAVE", subtype="UNPAID",
+                leave = request_model(company_id=company.id, user_id=user.id, kind="LEAVE", subtype="UNPAID",
                                 start=leave_day, end=leave_day)
                 note = Notification(company_id=company.id, user_id=user.id, message=f"Note-{role}-{suffix}")
                 shift = Shift(company_id=company.id, user_id=user.id, day=day, kind="DAY")

@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: enterprise-education-api
+    runtime: docker
+    plan: free
+    autoDeployTrigger: "off"
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    envVars:
+      - key: APP_ENV
+        value: demo
+      - key: PORT
+        value: "8000"
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_ORIGIN
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: TRUSTED_HOSTS
+        sync: false
+      - key: CSRF_SECRET
+        sync: false
+      - key: DEMO_EDGE_KEY
+        sync: false
+      - key: DEMO_MAIL_KEY
+        sync: false
+      - key: DEMO_MAIL_SENDER
+        sync: false
+      - key: DEMO_MAIL_RECIPIENTS
+        sync: false

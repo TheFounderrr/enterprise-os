@@ -1,7 +1,6 @@
 import secrets
 import time
 
-from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
@@ -12,11 +11,11 @@ from .config import database, security
 from .http_security import cookie_options
 from .identity import digest, locked_account, revoke_identity_tokens
 from .models import Attempt, Invitation, Session, User
+from .passwords import hasher
 from .policy import ROLES, TenantContext, audit, authorize, require_known_role
 from .security_audit import Action, Outcome, record_event
 
 router = APIRouter(prefix="/auth")
-hasher = PasswordHasher()
 dummy = hasher.hash(secrets.token_urlsafe(24))
 cookie = security.cookie_name("enterprise_session")
 lifetime = 8 * 3600

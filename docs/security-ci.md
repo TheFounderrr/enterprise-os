@@ -9,7 +9,7 @@ Use the run from GitHub Actions as the source for the check contexts. The job na
 | Required check name | What it verifies |
 | --- | --- |
 | Backend quality and SQLite | Python from `.python-version`, pinned requirements, pip consistency, compilation and the SQLite suite |
-| PostgreSQL 16 integration and migrations | Disposable PostgreSQL 16, fresh migration, exact head `0006`, schema drift, historical upgrade tests, tenant boundaries and database grants |
+| PostgreSQL 16 integration and migrations | Disposable PostgreSQL 16, fresh migration, exact head `0008`, schema drift, historical upgrade tests, tenant boundaries and database grants |
 | Frontend, browser and live ClamAV | Node from `.nvmrc`, `npm ci`, lint, production build, TypeScript, and desktop/mobile Playwright with PostgreSQL 16 and a real ClamAV daemon |
 | Dependency security audits | Python runtime and test pins, and the npm runtime/development lockfile |
 | Static security and workflow validation | Repository Semgrep rules and actionlint |
@@ -26,6 +26,10 @@ In Phase 8, require pull requests on `main`, add all seven required GitHub Actio
 - **Containers.** Trivy scans dependencies and OS packages in the built backend and frontend images. HIGH and CRITICAL findings block the job, including findings without a fix. The job also fails on scanner errors. Only the runner has the built images.
 
 ## Production container maintenance
+
+For v0.5.0-preview.1, Compose builds `enterprise-os-backend:0.5.0-preview.1` and `enterprise-os-frontend:0.5.0-preview.1`. The migration service shares the backend image. Trivy scans these same two tags and fails the job on HIGH or CRITICAL findings or missing reports. Keep both workflow references synchronized with Compose.
+
+Verify the run and both inventories against the exact candidate SHA. The [baseline push run](https://github.com/TheFounderrr/enterprise-os/actions/runs/49148734195) covers `ab5be13`. The release preparation changes require a fresh run. CI uses disposable services. Check the live deployment revisions, edge protection, sessions and tenant boundaries separately using the [demo runbook](../deploy/demo/README.md).
 
 The backend builds a Python 3.12 virtual environment from the pinned binary wheels and copies it into a runtime based on the same digest-pinned official Alpine Python image. Pip is removed from both the copied environment and the runtime base. The build verifies the binary psycopg adapter, native imports and a usable default CA path.
 

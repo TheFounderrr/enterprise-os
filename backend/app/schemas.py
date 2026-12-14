@@ -30,6 +30,20 @@ class ChangePassword(BaseModel):
 
 class DepartmentInput(BaseModel):
     name: Name
+    description: Annotated[str, Field(max_length=1000)] = ""
+    parent_id: Annotated[int | None, Field(ge=1, le=2147483647)] = None
+
+
+class DepartmentEdit(BaseModel):
+    name: Name
+    description: Annotated[str, Field(max_length=1000)] = ""
+    revision: Annotated[int, Field(ge=1, le=2147483647)]
+
+
+class DepartmentChange(BaseModel):
+    action: Literal["reparent", "archive"]
+    parent_id: Annotated[int | None, Field(ge=1, le=2147483647)] = None
+    revision: Annotated[int, Field(ge=1, le=2147483647)]
 
 
 class EmployeeInput(BaseModel):
@@ -73,6 +87,11 @@ class Message(BaseModel):
 class Decision(BaseModel):
     status: Literal["APPROVED", "REJECTED", "RETURNED"]
     reason: Description = ""
+
+
+class LeaveEntitlementInput(BaseModel):
+    days: Annotated[int, Field(strict=True, ge=0, le=366)]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
 
 
 class ShiftInput(BaseModel):
