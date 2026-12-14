@@ -33,7 +33,7 @@ Provisioning refuses existing tenants, users or conflicting credentials. A vault
 
 ## Database grants and recovery
 
-Use a fresh application schema. The limited migrator owns the objects it creates. Before running the launcher, verify the Neon project, branch, database and effective privileges, and confirm a recovery point. The operator must separately approve remote execution. On Windows, install the operator-only `keyring` tool through the approved environment. Configure the valid demo application settings in the process environment, then run:
+Use the migration launcher only for a fresh application schema. The limited migrator owns the objects it creates. Before running the launcher, verify the Neon project, branch, database and effective privileges, and confirm a recovery point. The operator must separately approve remote execution. On Windows, install the operator-only `keyring` tool through the approved environment. The launcher uses database-only configuration and the dedicated Windows migrator credential. HTTP, CSRF, edge and mail settings are required separately for web startup.
 
 ```powershell
 python deploy/demo/migrate-neon.py --host <direct-neon-host> --database <approved-demo-db> --apply-0008
@@ -41,7 +41,20 @@ python deploy/demo/migrate-neon.py --host <direct-neon-host> --database <approve
 
 The launcher requests only the migrator credential from Windows Credential Manager. Use the committed [runtime grants](runtime-grants.sql) as the migration object owner after confirming revision `0008`. Check inherited roles and PUBLIC privileges first. The grant script references application objects explicitly and does not touch `public.playing_with_neon`. Stock Alembic drift checking can report that unrelated table. Compare application metadata separately and preserve the table. Demo request detail still reads document metadata. Medical downloads return 404 after authorization and are audited without opening the content table.
 
-Exercise every demo workflow under the runtime login, including activation and leave approval. Check `pg_stat_ssl` for the runtime connection and test rejection with the wrong hostname and trust root. Before selecting a hosted endpoint, confirm PostgreSQL 16 is offered on the free plan. Store passwords outside command arguments, shell history and repository files.
+### Verify Neon TLS from the client
+
+The Neon proxy terminates the client TLS connection. PostgreSQL's `pg_stat_ssl` describes the connection seen by PostgreSQL on the other side of the proxy. It can report `ssl = false` and a null TLS version even when the client negotiated TLS. Use the live psycopg connection for the client-side check.
+
+For both the operator and runtime roles require `sslmode=verify-full`, `channel_binding=require`, `gssencmode=disable` and `sslrootcert=certifi.where()`. The demo engine supplies the last two settings. Keep the hostname and certificate chain checks enabled. With an already open SQLAlchemy connection from the validated demo engine, the check used by the operator tools is
+
+```python
+if not connection.connection.driver_connection.pgconn.ssl_in_use:
+    raise RuntimeError("Client TLS verification failed")
+```
+
+This flag confirms active encryption. The connection settings enforce hostname verification, CA trust and channel binding during connection establishment. Stop on any validation failure. Check rejection of mismatched hostnames and untrusted roots in a disposable rehearsal. Record only the outcome. Keep credentials and connection URLs out of arguments, logs and repository files.
+
+Exercise the demo under the runtime role, including leave approval. Use controlled, approved aliases for any mail delivery checks.
 
 Use `pg_dump -Fc --no-owner --no-privileges --exclude-table=public.playing_with_neon` under the isolated maintenance credential. Encrypt the dump on the operator machine with a trusted tool and an operator-held key before transfer, verify the encrypted file's checksum, and keep a second encrypted copy. Restore with `pg_restore --single-transaction --exit-on-error --no-owner --no-privileges` into a separate empty database. Reapply role grants, verify head `0008`, and test login, audit permissions and a leave approval before accepting the restore. Pause the API before replacing a database or switching credentials.
 
