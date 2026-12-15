@@ -27,14 +27,15 @@ export function Pagination({ label, onFirst, onNext, busy, summary }: Pagination
   </nav>;
 }
 
-export function Breadcrumbs({ items, current }: {
+export function Breadcrumbs({ items, current, renderLink }: {
   items: readonly { label: string; href: string }[];
   current: string;
+  renderLink?: (item: { label: string; href: string }) => ReactNode;
 }) {
   return <nav className="eos-crumbs" aria-label="Навигационная цепочка">
     <ol>
       {items.map(item => <li key={item.href}>
-        <a href={item.href}>{item.label}</a><ChevronRight size={14} aria-hidden />
+        {renderLink ? renderLink(item) : <a href={item.href}>{item.label}</a>}<ChevronRight size={14} aria-hidden />
       </li>)}
       <li aria-current="page">{current}</li>
     </ol>

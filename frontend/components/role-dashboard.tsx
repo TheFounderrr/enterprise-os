@@ -1,5 +1,6 @@
 "use client";
 
+import { useHostedDemo } from "./hosted-demo";
 import Link from "next/link";
 import { Activity, Bell, CalendarDays, CheckSquare, ClipboardList, Clock3, FolderKanban, Layers3, Plus, Users, AlertTriangle, ChevronRight, BriefcaseBusiness } from "lucide-react";
 import type { ReactNode } from "react";
@@ -103,10 +104,11 @@ function Manager({data,people,open,dateStart,dateEnd}:Props) {
 }
 
 function NoteRows({notes}: {notes:Note[]}) {
-  return notes.length ? notes.slice(0,4).map(n=><div key={n.id} className="work-row"><span className="work-title"><span className="tile"><Bell size={17}/></span><span><b>{n.message}</b><small>{dateText(n.created_at)}</small></span></span>{!n.read && <span className="unread-dot" aria-label="Непрочитано"/>}</div>) : <Empty>Уведомлений пока нет</Empty>;
+  return notes.length ? notes.slice(0,4).map(n=><div key={n.id} className="work-row"><span className="work-title"><span className="tile"><Bell size={17}/></span><span><b>{n.message}</b><small>{dateText(n.created_at)}</small></span></span>{!n.read && <span className="unread-dot" role="img" aria-label="Непрочитано"/>}</div>) : <Empty>Уведомлений пока нет</Empty>;
 }
 
 function EmployeeWorkspace({data,user,requests,notes,department,open}:Props) {
+  const hostedDemo = useHostedDemo();
   const c=data.counts;
   return <>
     <section className="panel identity"><Avatar name={user.name}/><div><h2>{user.name}</h2><p>{[user.position,department,user.manager && "Руководитель — " + user.manager].filter(Boolean).join(" · ")}</p></div><Badge value={data.working_status}/>{all("/profile","Мой профиль")}</section>
@@ -119,7 +121,7 @@ function EmployeeWorkspace({data,user,requests,notes,department,open}:Props) {
     <div className="work-grid"><Panel title="Мои задачи на сегодня" action={all("/tasks?due=today","Мои задачи")}><TaskRows items={data.due_today}/></Panel><Panel title="Сегодня в графике" action={all("/schedule","Мой график")}><div className="shift-spotlight"><CalendarDays size={28}/><div><b>{dateText(data.today)}</b><p>{data.working_status==="ABSENT" ? "Подтверждённое отсутствие" : data.today_shift ? labels[data.today_shift.kind] : "Смена не назначена"}</p></div></div></Panel></div>
     <div className="work-grid"><Panel title="Ближайшие дедлайны"><TaskRows items={data.upcoming}/></Panel><Panel title="Мои заявления" action={all("/requests","История заявлений")}><RequestRows rows={requests.slice(0,4)}/></Panel></div>
     <div className="work-grid"><Panel title="Мои проекты" action={all("/projects","Доступные проекты")}><ProjectTable projects={data.projects.slice(0,4)}/></Panel><Panel title="Личная активность"><NoteRows notes={notes}/></Panel></div>
-    <Panel title="Быстрые действия"><div className="quick"><button onClick={()=>open("LEAVE")}><CalendarDays size={18}/>Подать заявление на отпуск</button><button onClick={()=>open("SICK")}><ClipboardList size={18}/>Загрузить больничный</button><Link href="/tasks"><CheckSquare size={18}/>Открыть задачи</Link><Link href="/profile"><ChevronRight size={18}/>Открыть профиль</Link></div></Panel>
+    <Panel title="Быстрые действия"><div className="quick"><button onClick={()=>open("LEAVE")}><CalendarDays size={18}/>Подать заявление на отпуск</button>{!hostedDemo && <button onClick={()=>open("SICK")}><ClipboardList size={18}/>Загрузить больничный</button>}<Link href="/tasks"><CheckSquare size={18}/>Открыть задачи</Link><Link href="/profile"><ChevronRight size={18}/>Открыть профиль</Link></div></Panel>
   </>;
 }
 

@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
 import { Badge, Card, type Tone } from "../foundation";
 
+export function initials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join("");
+}
+
 export function Avatar({ name, decorative, className = "" }: {
   name: string; decorative?: boolean; className?: string;
 }) {
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join("");
   return <span className={`eos-avatar ${className}`} role={decorative ? undefined : "img"}
-    aria-label={decorative ? undefined : name} aria-hidden={decorative || undefined}>{initials}</span>;
+    aria-label={decorative ? undefined : name} aria-hidden={decorative || undefined}>{initials(name)}</span>;
 }
 
 export function StatusBadge({ tone, children }: { tone: Tone; children: string }) {

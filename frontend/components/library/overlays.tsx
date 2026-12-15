@@ -7,12 +7,13 @@ import { Button, IconButton } from "../foundation";
 
 type SurfaceProps = {
   title: string;
+  className?: string;
   description?: string;
   onDismiss: () => void;
   children: ReactNode;
 };
 
-function ModalSurface({ title, description, onDismiss, children, drawer, confirm }: SurfaceProps & {
+function ModalSurface({ title, description, onDismiss, children, className, drawer, confirm }: SurfaceProps & {
   drawer?: boolean; confirm?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -31,7 +32,7 @@ function ModalSurface({ title, description, onDismiss, children, drawer, confirm
     };
   }, [confirm]);
   return <dialog ref={dialog} aria-labelledby={id} aria-describedby={description ? id + "-text" : undefined}
-    role={confirm ? "alertdialog" : undefined} className="eos-dialog" data-drawer={drawer || undefined}
+    role={confirm ? "alertdialog" : undefined} className={className ? "eos-dialog " + className : "eos-dialog"} data-drawer={drawer || undefined}
     onCancel={event => { event.preventDefault(); onDismiss(); }}>
     <div className="eos-heading">
       <h2 id={id}>{title}</h2>
@@ -63,10 +64,17 @@ export function ConfirmationDialog({ title, description, confirmLabel, onConfirm
   </ModalSurface>;
 }
 
-type Trigger = { label: string; icon?: ReactNode; disabled?: boolean };
+type Trigger = {
+  label: string;
+  icon?: ReactNode;
+  disabled?: boolean;
+  iconOnly?: boolean;
+  className?: string;
+  panelClassName?: string;
+};
 
-function useAnchor() {
-  const trigger = useRef<HTMLButtonElement>(null);
+function useAnchor<T extends HTMLElement = HTMLButtonElement>(beside = false) {
+  const trigger = useRef<T>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [native, setNative] = useState(false);
@@ -85,6 +93,11 @@ function useAnchor() {
     const position = () => {
       const rect = anchor.getBoundingClientRect();
       const edge = 12;
+      if (beside) {
+        layer.style.left = Math.min(rect.right + 10, window.innerWidth - layer.offsetWidth - edge) + "px";
+        layer.style.top = Math.max(edge, Math.min(rect.top, window.innerHeight - layer.offsetHeight - edge)) + "px";
+        return;
+      }
       const space = window.innerHeight - rect.bottom - edge;
       const above = space < layer.scrollHeight && rect.top > space;
       const height = Math.max(0, (above ? rect.top - edge : space) - 4);
@@ -103,7 +116,7 @@ function useAnchor() {
       window.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", position);
     };
-  }, [open]);
+  }, [open, beside]);
 
   const hide = useCallback(() => {
     if (native) panel.current?.hidePopover();
@@ -187,7 +200,8 @@ function Popup(props: Trigger & ({ items: readonly MenuItem[] } | { children: Re
   }
 
   return <>
-    <Button variant="outline" ref={trigger} disabled={disabled}
+    <Button variant="outline" ref={trigger} disabled={disabled} className={props.className}
+      aria-label={props.iconOnly ? props.label : undefined}
       popoverTarget={native ? id : undefined}
       onClick={native ? undefined : open ? hide : show}
       aria-controls={id} aria-expanded={open} aria-haspopup={items ? "menu" : "dialog"}
@@ -197,16 +211,16 @@ function Popup(props: Trigger & ({ items: readonly MenuItem[] } | { children: Re
         fromEnd.current = event.key === "ArrowUp";
         show();
       }}>
-      {props.icon}{props.label}
+      {props.icon}{!props.iconOnly && props.label}
     </Button>
     <div popover={native ? "auto" : undefined} hidden={native ? undefined : !open} id={id} ref={panel} role={items ? "menu" : "dialog"}
-      className="eos-float" aria-label={props.label} tabIndex={-1} onKeyDown={navigate}
+      className={props.panelClassName ? "eos-float " + props.panelClassName : "eos-float"} aria-label={props.label} tabIndex={-1} onKeyDown={navigate}
       onBlur={event => {
         const next = event.relatedTarget;
         if (next && next !== trigger.current && !event.currentTarget.contains(next)) hide();
       }}
       onToggle={native ? event => setOpen(event.currentTarget.matches(":popover-open")) : undefined}>
-      {"items" in props ? props.items.map(item =>
+      {"items" in props ? open && props.items.map(item =>
         <button type="button" key={item.label} role="menuitem" tabIndex={-1} disabled={item.disabled}
           onClick={() => { dismiss(); item.onSelect(); }}>{item.label}</button>
       ) : props.children}
@@ -222,8 +236,17 @@ export function Popover(props: Trigger & { children: ReactNode }) {
   return <Popup {...props} />;
 }
 
-export function Tooltip({ label, text }: { label: string; text: string }) {
-  const { id, trigger, panel, open, native, show: showPanel, hide: hidePanel } = useAnchor();
+export type TooltipLinkProps = {
+  ref: (node: HTMLAnchorElement | null) => void;
+  "aria-describedby": string;
+  onFocus: () => void;
+  onBlur: () => void;
+};
+
+export function Tooltip({ label, text, renderLink }: {
+  label: string; text: string; renderLink?: (props: TooltipLinkProps) => ReactNode;
+}) {
+  const { id, trigger, panel, open, native, show: showPanel, hide: hidePanel } = useAnchor<HTMLButtonElement | HTMLAnchorElement>(!!renderLink);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function show() {
     clearTimeout(timer.current);
@@ -249,8 +272,10 @@ export function Tooltip({ label, text }: { label: string; text: string }) {
   return <span className="eos-help" onMouseEnter={show} onMouseLeave={() => {
     if (document.activeElement !== trigger.current) timer.current = setTimeout(hide, 150);
   }}>
-    <IconButton ref={trigger} label={label} aria-describedby={id} size="sm" variant="ghost"
-      onFocus={show} onBlur={hide} onClick={show}><CircleHelp size={16}/></IconButton>
+    {renderLink ? renderLink({
+      ref: node => { trigger.current = node; }, "aria-describedby": id, onFocus: show, onBlur: hide,
+    }) : <IconButton ref={node => { trigger.current = node; }} label={label} aria-describedby={id} size="sm" variant="ghost"
+      onFocus={show} onBlur={hide} onClick={show}><CircleHelp size={16}/></IconButton>}
     <div ref={panel} id={id} popover={native ? "manual" : undefined} hidden={native ? undefined : !open} className="eos-float" role="tooltip">{text}</div>
   </span>;
 }

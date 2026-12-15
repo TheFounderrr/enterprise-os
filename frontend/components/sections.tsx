@@ -1,5 +1,6 @@
 "use client";
 
+import { useHostedDemo } from "./hosted-demo";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from "react";
@@ -99,6 +100,7 @@ function EstablishEntitlement({employee}: {employee:Employee}) {
 }
 
 function Detail({props}: {props:Props}) {
+  const hostedDemo = useHostedDemo();
   const {section,id,user,people,projects,open,refresh,revision} = props;
   const {data,error} = useRecord<(Task | Project | RequestDetail) & {history?:Event[]; tasks?:Task[]}>("/" + section + "/" + id,revision);
   const [failure,setFailure] = useState("");
@@ -123,10 +125,11 @@ function Detail({props}: {props:Props}) {
     {"kind" in data ? <>
       <Header title={labels[data.kind]} summary={findName(people,data.user_id)} action={<Badge value={data.status}/>}/>
       <Panel title="Сведения о заявлении"><dl className="details"><dt>Период</dt><dd>{dateText(data.start)} — {dateText(data.end)}</dd>{data.subtype && <><dt>Тип отпуска</dt><dd>{labels[data.subtype]}</dd></>}{data.comment && <><dt>Комментарий</dt><dd>{data.comment}</dd></>}</dl>
-        {data.document && <a className="button" href={"/api/requests/" + id + "/document"}><Download size={17}/>Скачать документ</a>}
-        {data.document_state === "QUARANTINED" && <p className="muted">Документ недоступен до завершения проверки.</p>}
+        {hostedDemo && data.kind === "SICK" && <p className="muted">В демоверсии медицинские документы недоступны.</p>}
+        {!hostedDemo && data.document && <a className="button" href={"/api/requests/" + id + "/document"}><Download size={17}/>Скачать документ</a>}
+        {!hostedDemo && data.document_state === "QUARANTINED" && <p className="muted">Документ недоступен до завершения проверки.</p>}
         {data.document_state === "DELETED" && <p className="muted">Срок хранения документа истёк.</p>}
-        {data.status === "RETURNED" && data.user_id === user.id && plus("Исправить заявление",() => open(data.kind,data))}
+        {(!hostedDemo || data.kind !== "SICK") && data.status === "RETURNED" && data.user_id === user.id && plus("Исправить заявление",() => open(data.kind,data))}
       </Panel>
       {data.reviewer_required && <p role="status">Требуется другой уполномоченный HR-специалист.</p>}
       {user.role === "HR" && data.user_id !== user.id && data.status === "PENDING" && <Panel title="Решение HR"><form onSubmit={e => {e.preventDefault();const form = e.currentTarget;void send("/requests/" + id + "/decision","POST",Object.fromEntries(new FormData(form)),form,data.revision);}}>
@@ -250,6 +253,7 @@ export function Section(props:Props) {
 }
 
 function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
+  const hostedDemo = useHostedDemo();
   const {section,id,user,people,departments,projects,tasks,requests,open} = props;
   const [query,setQuery] = useState("");
   const [filter,setFilter] = useState(props.params.get("status") || (section === "employees" ? props.params.get("department") || "" : ""));
@@ -318,7 +322,8 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
   if (section === "requests") {
     const rows = requests.filter(r => (!filter || r.status === filter) && (!secondary || r.kind === secondary) && matches(findName(people,r.user_id),query) && (!departmentFilter || peopleById.get(r.user_id)?.department_id===Number(departmentFilter)));
     return <><Header title={hr ? "Заявления сотрудников" : "Мои заявления"} summary={hr ? "Очередь согласований и история" : "Отпуска, больничные и история решений"}
-      action={<div className="actions">{plus("Подать отпуск",()=>open("LEAVE"))}<button onClick={()=>open("SICK")}><CalendarDays size={17}/>Оформить больничный</button></div>}/>
+      action={<div className="actions">{plus("Подать отпуск",()=>open("LEAVE"))}{!hostedDemo && <button onClick={()=>open("SICK")}><CalendarDays size={17}/>Оформить больничный</button>}</div>}/>
+      {hostedDemo && <p className="muted">В демоверсии оформление больничных и обмен медицинскими документами отключены.</p>}
       <AnnualLeaveBalance revision={props.revision}/>
       {hr && <LeaveReviewQueue revision={props.revision} people={people}/>}
       <Panel title={hr ? "Все заявления" : "История заявлений"}><div className="filters">

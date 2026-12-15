@@ -1,12 +1,15 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import localFont from "next/font/local";
+import { HostedDemoProvider } from "@/components/hosted-demo";
 import { ThemeProvider } from "@/components/theme";
 import "./foundation/tokens.css";
 import "./style.css";
 import "./professional.css";
 import "./foundation/components.css";
 import "../components/library/shared.css";
+import "../components/library/controls.css";
+import "../components/shell/shell.css";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +44,10 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const nonce = policy?.match(/'nonce-([^']+)'/)?.[1];
   return <html lang="ru" className={geist.variable} suppressHydrationWarning>
     <head><script id="enterprise-theme-init" nonce={nonce}>{bootstrap}</script></head>
-    <body><ThemeProvider>{children}</ThemeProvider></body>
+    <body>
+      <HostedDemoProvider enabled={process.env.DEMO_PROXY === "1"}>
+        <ThemeProvider>{children}</ThemeProvider>
+      </HostedDemoProvider>
+    </body>
   </html>;
 }
