@@ -1,5 +1,5 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { ArrowUpRight, Check, ChevronRight, CircleAlert, Copy, Moon, Plus, Search, Sun } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Check, CircleAlert, Copy, Plus, Search } from "lucide-react";
 import { Badge, Button, Card, FormField, IconButton, Input, Skeleton } from "../components/foundation";
 
 const colors = [
@@ -8,17 +8,33 @@ const colors = [
   ["success","Успех"], ["warning","Внимание"], ["error","Ошибка"], ["info","Сведения"],
 ];
 
-function Catalog() {
-  return <>
-    <header><strong>Enterprise OS</strong><ChevronRight size={14}/> Дизайн-система
-      <IconButton id="switch" label="Сменить тему"><span><Moon size={18}/><Sun size={18}/></span></IconButton>
-    </header>
-    <main>
-      <p className="kicker">01 / 03　 ОСНОВА</p>
-      <h1>Визуальная система</h1>
+function Palette() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [values, setValues] = useState<string[]>([]);
+  useEffect(() => {
+    function update() {
+      setValues(Array.from(ref.current!.querySelectorAll("i"), swatch => {
+        const rgb = getComputedStyle(swatch).backgroundColor.match(/\d+/g) ?? [];
+        return "#" + rgb.slice(0, 3).map(x => Number(x).toString(16).padStart(2, "0")).join("").toUpperCase();
+      }));
+    }
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, {attributeFilter: ["data-theme"]});
+    return () => observer.disconnect();
+  }, []);
+  return <div className="colors" ref={ref}>
+    {colors.map(([key, name], index) => <div key={key}>
+      <i style={{background: `var(--${key})`}}/><b>{name}</b><small>{values[index]}</small>
+    </div>)}
+  </div>;
+}
+
+export function Foundation() {
+  return <section id="foundation">
+      <h2>Визуальная система</h2>
       <p>Цвет, типографика и состояния компонентов · v0.6.1</p>
-      <section className="colors" aria-label="Палитра">{colors.map(([key,name]) =>
-        <div key={key}><i style={{background:`var(--${key})`}}/><b>{name}</b><small/></div>)}</section>
+      <Palette/>
       <div className="grid">
         <Card>
           <h2>Типографика</h2>
@@ -55,8 +71,5 @@ function Catalog() {
           <div className="row"><Skeleton shape="avatar"/><div className="lines"><Skeleton label="Загрузка профиля"/><Skeleton/></div></div>
         </Card>
       </div>
-    </main>
-  </>;
+    </section>;
 }
-
-export const catalog = renderToStaticMarkup(<Catalog/>);

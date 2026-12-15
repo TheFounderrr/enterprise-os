@@ -31,7 +31,8 @@ export function Input({className = "", ...props}: InputProps) {
 }
 
 export function FormField({label, hint, error, children}: {
-  label: string; hint?: string; error?: string; children: ReactElement<InputProps>;
+  label: string; hint?: string; error?: string;
+  children: ReactElement<Pick<InputProps, "id" | "aria-describedby" | "aria-invalid">>;
 }) {
   const generated = useId();
   const id = children.props.id ?? generated;

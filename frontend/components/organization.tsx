@@ -1,12 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { Pagination } from "./library/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, labels, type Department, type Employee, type Role } from "./data";
 import { Empty, Field, Loading, Panel } from "./ui";
 
 type Node = Department & {description?:string; revision?:number; archived_at?:string|null};
 type Page<T> = {items:T[];next_cursor:number|null};
+
+function CursorNav({ label, cursor, next, onPage }: {
+  label: string; cursor?: number; next?: number | null; onPage: (after?: number) => void;
+}) {
+  return <Pagination label={label} onFirst={cursor ? () => onPage() : undefined}
+    onNext={next ? () => onPage(next) : undefined}/>;
+}
 
 export function useOrganizationRead<T>(path:string,revision:number) {
   const [result,setResult] = useState<{path:string;revision:number;data?:T;error?:string}>();
@@ -51,8 +59,7 @@ export function Directory({revision,initialDepartment}: {revision:number;initial
     {!result ? <Loading/> : result.error ? <p role="alert">{result.error}</p> : result.data?.items.length ?
       <ul>{result.data.items.map(person => <li key={person.id}><Link href={"/employees/" + person.id}>{person.name}</Link>
         {person.position && <span> · {person.position}</span>}</li>)}</ul> : <Empty>Сотрудники не найдены</Empty>}
-    {cursor && <button onClick={() => setCursor(undefined)}>Первая страница</button>}
-    {result?.data?.next_cursor && <button onClick={() => setCursor(result.data?.next_cursor ?? undefined)}>Далее</button>}
+    <CursorNav label="Страницы справочника" cursor={cursor} next={result?.data?.next_cursor} onPage={setCursor}/>
   </Panel>;
 }
 
@@ -121,8 +128,7 @@ function Branch({parent,role,revision,refresh}: {parent?:number;role:Role;revisi
     {!result ? <Loading/> : result.error ? <p role="alert">{result.error}</p> : result.data?.items.length ?
       <ul>{result.data.items.map(row => <DepartmentNode key={row.id} row={row} role={role} revision={revision}
         refresh={refresh} admin={admin}/>)}</ul> : <Empty>Отделы не найдены</Empty>}
-    {cursor && <button onClick={() => setCursor(undefined)}>Первая страница</button>}
-    {result?.data?.next_cursor && <button onClick={() => setCursor(result.data?.next_cursor ?? undefined)}>Далее</button>}
+    <CursorNav label="Страницы оргструктуры" cursor={cursor} next={result?.data?.next_cursor} onPage={setCursor}/>
   </>;
 }
 

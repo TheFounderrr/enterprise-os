@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
-import { Inbox, LoaderCircle, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { Avatar as ProfileAvatar } from "./library/display";
+import { Dialog as Modal } from "./library/overlays";
+import { Inbox, LoaderCircle } from "lucide-react";
 import { labels } from "./data";
 
 export function Badge({ value }: { value: string }) {
   return <span className={"badge badge-" + value.toLowerCase()}>{labels[value] || value}</span>;
 }
 export function Avatar({ name }: { name: string }) {
-  return <span className="avatar" aria-hidden>{name.split(" ").slice(0,2).map(part => part[0]).join("")}</span>;
+  return <ProfileAvatar name={name} decorative className="avatar"/>;
 }
 export function Empty({ children = "Здесь пока нет записей" }: { children?: ReactNode }) {
   return <div className="empty"><Inbox size={24} />{children}</div>;
@@ -23,11 +25,7 @@ export function Table({ headers, children }: { headers: string[]; children: Reac
   return <div className="table-scroll"><table><thead><tr>{headers.map(title => <th key={title} scope="col">{title}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
 }
 export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const dialog = ref.current; dialog?.showModal(); return () => dialog?.close(); }, []);
-  return <dialog ref={ref} onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="panel-head"><h2>{title}</h2><button className="icon" type="button" aria-label="Закрыть" onClick={close}><X size={19}/></button></div>{children}
-  </dialog>;
+  return <Modal title={title} onDismiss={close}>{children}</Modal>;
 }
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="field"><span>{label}</span>{children}</label>;

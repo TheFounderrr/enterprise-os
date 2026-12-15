@@ -6,6 +6,7 @@ import "./foundation/tokens.css";
 import "./style.css";
 import "./professional.css";
 import "./foundation/components.css";
+import "../components/library/shared.css";
 
 export const dynamic = "force-dynamic";
 

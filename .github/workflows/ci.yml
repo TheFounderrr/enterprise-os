@@ -133,6 +133,11 @@ jobs:
           npm run build
           npm run typecheck
           npx --no-install playwright install --with-deps chromium
+      - name: Test component library and accessibility
+        working-directory: frontend
+        run: |
+          node review/build.mjs
+          npx --no-install playwright test --config=review/playwright.config.ts --reporter=list
       - name: Start and verify real ClamAV
         run: |
           docker run --detach --name enterprise-ci-clamav --publish 127.0.0.1:3310:3310 clamav/clamav:1.4
