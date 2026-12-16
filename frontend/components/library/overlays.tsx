@@ -7,13 +7,14 @@ import { Button, IconButton } from "../foundation";
 
 type SurfaceProps = {
   title: string;
+  closeLabel?: string;
   className?: string;
   description?: string;
   onDismiss: () => void;
   children: ReactNode;
 };
 
-function ModalSurface({ title, description, onDismiss, children, className, drawer, confirm }: SurfaceProps & {
+function ModalSurface({ title, closeLabel = "Закрыть", description, onDismiss, children, className, drawer, confirm }: SurfaceProps & {
   drawer?: boolean; confirm?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -36,7 +37,7 @@ function ModalSurface({ title, description, onDismiss, children, className, draw
     onCancel={event => { event.preventDefault(); onDismiss(); }}>
     <div className="eos-heading">
       <h2 id={id}>{title}</h2>
-      <IconButton label="Закрыть" variant="ghost" onClick={onDismiss}><X size={18}/></IconButton>
+      <IconButton label={closeLabel} variant="ghost" onClick={onDismiss}><X size={18}/></IconButton>
     </div>
     {description && <p id={id + "-text"}>{description}</p>}
     {children}

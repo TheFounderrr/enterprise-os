@@ -13,7 +13,7 @@ import { Avatar, initials } from "../library/display";
 import { Breadcrumbs } from "../library/navigation";
 import { Drawer, DropdownMenu, Popover, Tooltip, type TooltipLinkProps } from "../library/overlays";
 import { ThemeSwitch } from "../theme";
-import { creationActions, destinations, type Destination } from "./navigation";
+import { creationActions, destinations, sidebarDestinations, workspacePath, type Destination } from "./navigation";
 import { NavigationSearch } from "./navigation-search";
 
 type Props = {
@@ -52,9 +52,9 @@ function useSidebar() {
 function Sidebar({ items, current, collapsed, pending, user, close }: {
   items: Destination[]; current?: Destination; collapsed: boolean; pending: number; user: User; close?: () => void;
 }) {
-  const links = items.filter(item => item.href !== "/profile" || user.role === "EMPLOYEE");
+  const links = sidebarDestinations(items, user.role);
   return <>
-    {!close && <Link className="shell-brand" href="/" prefetch={false} aria-label="Enterprise OS">
+    {!close && <Link className="shell-brand" href={workspacePath} prefetch={false} aria-label="Enterprise OS">
       <span className="brand-mark" aria-hidden/>{!collapsed && "Enterprise OS"}
     </Link>}
     <nav aria-label="Разделы" className="shell-links">
@@ -111,7 +111,7 @@ export function ApplicationShell({ user, pending, notes, markRead, logout, creat
   const [section, detail] = path.split("/").slice(1);
   const items = destinations(user.role);
   const current = items.find(item => item.href === "/" + section);
-  const parents = section ? items.filter(item => item.href === "/") : [];
+  const parents = path === workspacePath ? [] : items.filter(item => item.href === workspacePath);
   if (detail && current?.detail) parents.push(current);
   const title = (detail && current?.detail) || current?.label || "Страница";
   const { collapsed, toggle } = useSidebar();

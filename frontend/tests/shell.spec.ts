@@ -26,9 +26,17 @@ for (const role of Object.keys(roles) as (keyof typeof roles)[]) {
   const links = roles[role];
   test(role + " can navigate only the role's destinations from the shell", async ({ page, isMobile }) => {
     await page.goto("/");
+    await page.getByRole("banner").getByRole("link", { name: "Sign in", exact: true }).click();
     await page.getByLabel("Email").fill(role + "@demo.example");
     await page.getByLabel("Пароль", { exact: true }).fill(password!);
     await page.getByRole("button", { name: "Войти", exact: true }).click();
+    if (role === "director") {
+      await expect(page.getByRole("heading", { name: /Добро пожаловать/ })).toBeVisible();
+      await page.goto("/");
+      await page.locator("#about").getByRole("link", { name: "Get Started" }).click();
+      await expect(page).toHaveURL(/\/workspace$/);
+      await expect(page.getByRole("heading", { name: /Добро пожаловать/ })).toBeVisible();
+    }
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const nav = page.getByRole("navigation", { name: "Разделы", exact: true });
     if (isMobile) {

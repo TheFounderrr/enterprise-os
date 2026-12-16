@@ -6,7 +6,7 @@ const password = process.env.DEMO_PASSWORD;
 test.skip(!password, "Set DEMO_PASSWORD and start the seeded workspace");
 
 async function signIn(page: Page, role: string) {
-  await page.goto("/");
+  await page.goto("/workspace");
   await page.getByLabel("Email").fill(role + "@demo.example");
   await page.getByLabel("Пароль", {exact:true}).fill(password!);
   await page.getByRole("button",{name:"Войти",exact:true}).click();

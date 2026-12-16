@@ -4,8 +4,10 @@ import {
 } from "lucide-react";
 import type { User } from "../data";
 
+export const workspacePath = "/workspace";
+
 const sections = {
-  home: { href: "/", icon: LayoutDashboard, group: "Работа" },
+  home: { href: workspacePath, icon: LayoutDashboard, group: "Работа" },
   projects: { href: "/projects", icon: FolderKanban, group: "Работа", detail: "Проект" },
   tasks: { href: "/tasks", icon: CircleCheckBig, group: "Работа", detail: "Задача" },
   employees: { href: "/employees", icon: Users, group: "Компания", detail: "Сотрудник" },
@@ -46,6 +48,10 @@ export function destinations(role: User["role"]): Destination[] {
     const label = names[role]?.[key];
     return label ? [{ ...sections[key], label }] : [];
   });
+}
+
+export function sidebarDestinations(items: Destination[], role: User["role"]) {
+  return items.filter(item => item.href !== "/profile" || role === "EMPLOYEE");
 }
 
 export function creationActions(role: User["role"], hostedDemo: boolean, create: (kind: string) => void) {

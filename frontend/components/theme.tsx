@@ -62,11 +62,12 @@ const modes = {
   system: {icon: Monitor, label: "Системная", next: "dark"},
 } as const;
 
-export function ThemeSwitch({className}: {className?: string}) {
+export function ThemeSwitch({className, english = false}: {className?: string; english?: boolean}) {
   const theme = useContext(Theme);
   if (!theme) throw new Error("ThemeSwitch requires ThemeProvider");
   const {icon: Icon, label, next} = modes[theme.mode];
-  const description = `Сменить тему. Текущая — ${label}. Следующая — ${modes[next].label}`;
+  const description = english ? `Change theme. Current: ${theme.mode}. Next: ${next}.`
+    : `Сменить тему. Текущая — ${label}. Следующая — ${modes[next].label}`;
   return <IconButton label={description} title={description} className={className}
     onClick={() => theme.setMode(next)}><Icon size={18} /></IconButton>;
 }

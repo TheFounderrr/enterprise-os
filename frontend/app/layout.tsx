@@ -28,6 +28,15 @@ export const metadata: Metadata = {
 
 // Static text only. Resolve the existing preference before the body can paint.
 const bootstrap = `(() => {
+  function forwardIdentityLink() {
+    if (location.pathname !== '/' || !location.hash) return;
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    if (fragment.get('invite') || fragment.get('reset')) {
+      location.replace('/workspace' + location.hash);
+    }
+  }
+  forwardIdentityLink();
+  window.addEventListener('hashchange', forwardIdentityLink);
   let mode = 'dark';
   try {
     const saved = localStorage.getItem('enterprise-theme');

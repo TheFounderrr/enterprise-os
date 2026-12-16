@@ -4,6 +4,7 @@ import { demoMailNotice, useHostedDemo } from "./hosted-demo";
 import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { X } from "lucide-react";
+import { workspacePath } from "./shell/navigation";
 import { ApplicationShell } from "./shell/application-shell";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -64,7 +65,7 @@ export default function Workspace() {
   const path = usePathname();
   const router = useRouter();
   const parts = path.split("/").filter(Boolean);
-  const section = parts[0] || "";
+  const section = path === workspacePath ? "" : parts[0] || "";
   const id = Number(parts[1] || 0);
   const [user,setUser] = useState<User|null|undefined>(undefined);
   const [identityLink,setIdentityLink] = useState(false);
@@ -101,7 +102,7 @@ export default function Workspace() {
     window.addEventListener("session-expired",expired);
     return () => window.removeEventListener("session-expired",expired);
   },[loadUser]);
-  const userId = user?.id;
+  const userId = identityLink ? undefined : user?.id;
   const filtersKey = [userId,start,end,department,revision].join("|");
   useEffect(() => {
     if (!userId) return;
@@ -138,7 +139,7 @@ export default function Workspace() {
   }
   if (boot) return <main className="login"><Card className="login-card"><Brand/><p role="alert">{boot}</p><button className="primary" onClick={loadUser}>Повторить</button></Card></main>;
   if (user === undefined) return <Loading/>;
-  if (!user || identityLink) return <SignIn done={() => {setIdentityLink(false);setUser(undefined);setOverview(undefined);setPeople([]);setProjects([]);setTasks([]);setRequests([]);setNotes([]);setDepartments([]);setStart("");setEnd("");setDepartment("");refresh();router.replace("/");}}/>;
+  if (!user || identityLink) return <SignIn done={() => {setIdentityLink(false);setUser(undefined);setOverview(undefined);setPeople([]);setProjects([]);setTasks([]);setRequests([]);setNotes([]);setDepartments([]);setStart("");setEnd("");setDepartment("");refresh();router.replace(workspacePath);}}/>;
   const director = user.role === "DIRECTOR";
   const hr = user.role === "HR";
   async function markRead(noteId: number) {
@@ -151,7 +152,7 @@ export default function Workspace() {
     try {
       await api("/auth/logout", "POST");
       setUser(null);
-      router.replace("/");
+      router.replace(workspacePath);
     } catch (e) { setError((e as Error).message); }
   }
   return <>

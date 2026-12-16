@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("saved theme applies before hydration with the document nonce", async ({page}) => {
   await page.addInitScript(() => localStorage.setItem("enterprise-theme", "light"));
   await page.route("**/_next/static/**/*.js*", route => route.abort());
-  const response = await page.goto("/");
+  const response = await page.goto("/workspace");
   const nonce = response?.headers()["content-security-policy"]?.match(/'nonce-([^']+)'/)?.[1];
   expect(nonce).toBeTruthy();
   const init = page.locator("head #enterprise-theme-init");
@@ -14,7 +14,7 @@ test("saved theme applies before hydration with the document nonce", async ({pag
 test("theme follows OS, syncs open tabs and remembers explicit modes", async ({page, context}) => {
   await page.emulateMedia({colorScheme:"dark", reducedMotion:"reduce"});
   const other = await context.newPage();
-  await Promise.all([page.goto("/"), other.goto("/")]);
+  await Promise.all([page.goto("/workspace"), other.goto("/workspace")]);
   const root = page.locator("html");
   const toggle = page.getByRole("button", {name:/Сменить тему/});
   await expect(other.getByLabel("Email")).toBeVisible();
@@ -37,7 +37,7 @@ test("login remains keyboard accessible when storage is unavailable", async ({pa
   await page.addInitScript(() => Object.defineProperty(window, "localStorage", {
     get() { throw new DOMException("Storage disabled", "SecurityError"); },
   }));
-  await page.goto("/");
+  await page.goto("/workspace");
   const toggle = page.getByRole("button", {name:/Сменить тему/});
   await expect(toggle).toBeVisible();
   await page.keyboard.press("Tab");
@@ -50,7 +50,7 @@ test("login remains keyboard accessible when storage is unavailable", async ({pa
 });
 
 test("login fits the foundation width matrix in both palettes", async ({page}) => {
-  await page.goto("/");
+  await page.goto("/workspace");
   await expect(page.getByLabel("Email")).toBeVisible();
   for (const theme of ["dark", "light"]) {
     if (theme === "light") await page.getByRole("button", {name:/Сменить тему/}).click();
@@ -64,7 +64,7 @@ test("login fits the foundation width matrix in both palettes", async ({page}) =
 });
 
 test("Register uses the same local SVG on the login screen and browser tab", async ({page}) => {
-  await page.goto("/");
+  await page.goto("/workspace");
   const icon = page.locator('link[rel="icon"][type="image/svg+xml"]');
   await expect(icon).toHaveAttribute("href", "/register.svg");
   const mark = page.locator(".login .brand-mark");
