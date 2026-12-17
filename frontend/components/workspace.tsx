@@ -37,6 +37,14 @@ export default function Workspace() {
   const [tasks,setTasks] = useState<Task[]>([]);
   const [requests,setRequests] = useState<RequestRow[]>([]);
   const [notes,setNotes] = useState<Note[]>([]);
+  const [loadedUser,setLoadedUser] = useState<number>();
+  const [loadError,setLoadError] = useState("");
+  const [saved,setSaved] = useState(false);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(()=>setSaved(false),4500);
+    return ()=>window.clearTimeout(timer);
+  },[saved]);
   const [overview,setOverview] = useState<Overview>();
   const [overviewKey,setOverviewKey] = useState("");
   const [overviewError,setOverviewError] = useState("");
@@ -73,8 +81,8 @@ export default function Workspace() {
       try {
         const notifications = api("/notifications/deadlines","POST").then(() => api<Note[]>("/notifications"));
         const [a,b,c,d,e,f] = await Promise.all([api<Employee[]>("/employees"),api<Department[]>("/departments"),api<Project[]>("/projects"),api<Task[]>("/tasks"),api<RequestRow[]>("/requests"),notifications]);
-        if (active) {setPeople(a);setDepartments(b);setProjects(c);setTasks(d);setRequests(e);setNotes(f);setError("");}
-      } catch (e) {if (active) setError((e as Error).message);}
+        if (active) {setPeople(a);setDepartments(b);setProjects(c);setTasks(d);setRequests(e);setNotes(f);setLoadError("");setLoadedUser(userId);}
+      } catch (e) {if (active) setLoadError((e as Error).message);}
     };
     void load();
     return () => {active = false;};
@@ -96,6 +104,7 @@ export default function Workspace() {
   function refresh() {setRevision(r => r + 1);void loadUser();}
   function open(kind: string, row?: RequestRow) {
     if (hostedDemo && kind === "SICK") return;
+    setSaved(false);
     setEditRow(row);
     setEditor(kind);
   }
@@ -106,6 +115,7 @@ export default function Workspace() {
     setIdentityLink(undefined);
     setExpired(false);
     setUser(undefined);
+    setLoadedUser(undefined);setLoadError("");setSaved(false);
     setOverview(undefined);
     setPeople([]); setProjects([]); setTasks([]); setRequests([]); setNotes([]); setDepartments([]);
     setStart(""); setEnd(""); setDepartment("");
@@ -131,13 +141,15 @@ export default function Workspace() {
     <ApplicationShell key={path} user={user} notes={notes} markRead={markRead} create={open} logout={logout}
       pending={hr ? requests.filter(r => r.status === "PENDING").length : 0}>
       {error && <div className="error banner" role="alert">{error}<button className="icon" aria-label="Закрыть сообщение" onClick={() => setError("")}><X size={17}/></button></div>}
-      {!section ? <><div className="page-head"><div><span className="eyebrow">{welcome[user.role]}</span><h1>Добро пожаловать, {user.name.split(" ")[0]}!</h1><p>{workspaceSubtitle[user.role]}</p></div>
+      {saved && <div role="status" className="save-note">Изменения сохранены<button className="icon" aria-label="Закрыть уведомление" onClick={()=>setSaved(false)}><X size={16}/></button></div>}
+      {loadError && <div className="error banner" role="alert">{loadError}<button onClick={()=>{setLoadError("");refresh();}}>Повторить загрузку</button></div>}
+      {loadedUser !== user.id ? (loadError ? null : <Loading/>) : !section ? <><div className="page-head"><div><span className="eyebrow">{welcome[user.role]}</span><h1>Добро пожаловать, {user.name.split(" ")[0]}!</h1><p>{workspaceSubtitle[user.role]}</p></div>
         {user.role !== "EMPLOYEE" && <div className="filters period"><Field label="С"><input type="date" value={start || offset(dateKey(),-29)} max={end || dateKey()} onChange={e => setStart(e.target.value)}/></Field><Field label="По"><input type="date" value={end || dateKey()} min={start || offset(dateKey(),-29)} onChange={e => setEnd(e.target.value)}/></Field>{(director || hr) && <Field label="Отдел"><select value={department} onChange={e => setDepartment(e.target.value)}><option value="">Все отделы</option>{departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>}</div>}
         </div>{overviewKey !== filtersKey ? <div className="stats" role="status" aria-label="Загрузка показателей">{Array.from({length:4},(_,index)=><div className="stat skeleton" key={index}/>)}</div> : overview ? <RoleDashboard user={user} data={overview} requests={requests} people={people} notes={notes} departmentId={department} dateStart={start || offset(dateKey(),-29)} dateEnd={end || dateKey()} department={departments.find(d => d.id === user.department_id)?.name} open={open}/> : <div className="panel" role="alert"><p>{overviewError}</p><button onClick={refresh}>Повторить загрузку</button></div>}</> :
         <Suspense fallback={<Loading/>}><Section key={path} {...{section,id,user,people,departments,projects,tasks,requests,open,refresh,revision}}/></Suspense>}
     </ApplicationShell>
     {editor && <Dialog title={({LEAVE:"Заявление на отпуск",SICK:"Оформление больничного",task:"Новая задача",employee:"Новый сотрудник",project:"Новый проект",department:"Новый отдел",shift:"Назначение смены"} as Record<string,string>)[editor] || (editor.startsWith("shift:") ? "Изменить смену" : "Редактирование профиля")} close={() => setEditor("")}>
-      <Editor kind={editor} row={editRow} user={user} people={people} projects={projects} departments={departments} close={() => setEditor("")} saved={() => {setEditor("");refresh();}}/>
+      <Editor kind={editor} row={editRow} user={user} people={people} projects={projects} departments={departments} close={() => setEditor("")} saved={() => {setSaved(true);setEditor("");refresh();}}/>
     </Dialog>}
   </>;
 }

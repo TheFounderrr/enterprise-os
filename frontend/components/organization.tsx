@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Pagination } from "./library/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, labels, type Department, type Employee, type Role } from "./data";
-import { Empty, Field, Loading, Panel } from "./ui";
+import { Avatar, Badge, DataRow, Empty, Field, Loading, Panel, Table } from "./ui";
 
 type Node = Department & {description?:string; revision?:number; archived_at?:string|null};
 type Page<T> = {items:T[];next_cursor:number|null};
@@ -53,12 +53,17 @@ export function Directory({revision,initialDepartment}: {revision:number;initial
       <Field label="Рабочий статус"><select name="working_status"><option value="">Все статусы</option>
         {["WORKING","ABSENT","OFF"].map(status => <option key={status} value={status}>{labels[status]}</option>)}
       </select></Field>
-      <button type="submit">Найти</button>
+      <button className="primary" type="submit">Найти</button>
     </form>
     {departments?.error && <p role="alert">{departments.error}</p>}
     {!result ? <Loading/> : result.error ? <p role="alert">{result.error}</p> : result.data?.items.length ?
-      <ul>{result.data.items.map(person => <li key={person.id}><Link href={"/employees/" + person.id}>{person.name}</Link>
-        {person.position && <span> · {person.position}</span>}</li>)}</ul> : <Empty>Сотрудники не найдены</Empty>}
+      <Table headers={["Сотрудник","Должность","Отдел","Рабочий статус"]}>
+        {result.data.items.map(person => <DataRow key={person.id} cells={[
+          <Link key="profile" className="project-link" href={"/employees/"+person.id}><Avatar name={person.name}/><b>{person.name}</b></Link>,
+          person.position || "—", departments?.data?.find(d=>d.id===person.department_id)?.name || "—",
+          person.working_status ? <Badge key="status" value={person.working_status}/> : "—",
+        ]}/>)}
+      </Table> : <Empty>Сотрудники не найдены</Empty>}
     <CursorNav label="Страницы справочника" cursor={cursor} next={result?.data?.next_cursor} onPage={setCursor}/>
   </Panel>;
 }
@@ -126,7 +131,7 @@ function Branch({parent,role,revision,refresh}: {parent?:number;role:Role;revisi
   const admin = role === "DIRECTOR" || role === "HR";
   return <>
     {!result ? <Loading/> : result.error ? <p role="alert">{result.error}</p> : result.data?.items.length ?
-      <ul>{result.data.items.map(row => <DepartmentNode key={row.id} row={row} role={role} revision={revision}
+      <ul className="branches">{result.data.items.map(row => <DepartmentNode key={row.id} row={row} role={role} revision={revision}
         refresh={refresh} admin={admin}/>)}</ul> : <Empty>Отделы не найдены</Empty>}
     <CursorNav label="Страницы оргструктуры" cursor={cursor} next={result?.data?.next_cursor} onPage={setCursor}/>
   </>;

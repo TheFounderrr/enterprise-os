@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode, type FormEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Download, Plus } from "lucide-react";
 import { api, dateKey, dateText, labels, leaveCommand, offset, statuses, type Department, type Employee, type Event, type LeaveBalance, type LeaveReview, type Project, type RequestRow, type Schedule, type Task, type User } from "./data";
-import { Avatar, Badge, Empty, Field, Loading, Panel, Table } from "./ui";
+import { Avatar, Badge, DataRow, Empty, Field, Loading, LoadFailure, Panel, Table } from "./ui";
 import { ProjectTable } from "./dashboard";
 import { Directory, OrganizationChart, useOrganizationRead } from "./organization";
 
@@ -33,9 +33,14 @@ function useRecord<T>(path:string,revision:number) {
 }
 
 function TaskTable({rows,people,projects,quick}: {rows:Task[];people:Employee[];projects:Project[];quick?:(task:Task)=>ReactNode}) {
-  return rows.length ? <Table headers={["Задача","Проект","Исполнитель","Приоритет","Срок","Статус"]}>{rows.map(t => <tr key={t.id}>
-    <td><Link className="table-link" href={"/tasks/" + t.id}>{t.name}</Link></td><td>{findName(projects,t.project_id)}</td><td>{findName(people,t.user_id)}</td><td><Badge value={t.priority}/></td><td>{dateText(t.deadline)}</td><td>{quick?.(t) || <Badge value={t.status}/>}</td>
-  </tr>)}</Table> : <Empty>Задач по выбранным фильтрам нет</Empty>;
+  const today = dateKey();
+  return rows.length ? <Table headers={["Задача","Проект","Исполнитель","Приоритет","Срок","Статус"]}>{rows.map(t =>
+    <DataRow key={t.id} cells={[
+      <Link key="task" className="table-link" href={"/tasks/"+t.id}>{t.name}</Link>,
+      findName(projects,t.project_id),findName(people,t.user_id),<Badge key="priority" value={t.priority}/>,
+      <time key="date" dateTime={t.deadline} className={t.deadline<today && !["CANCELLED","COMPLETED"].includes(t.status) ? "late" : ""}>{dateText(t.deadline)}</time>,
+      quick?.(t) || <Badge key="status" value={t.status}/>,
+    ]}/>)}</Table> : <Empty>Задач по выбранным фильтрам нет</Empty>;
 }
 
 function History({events}: {events:Event[]}) {
@@ -62,7 +67,7 @@ function LeaveReviewQueue({revision,people}: {revision:number;people:Employee[]}
   const {data,error} = useRecord<{items:RequestRow[];next_cursor:number|null}>(
     "/leave/review-queue" + (cursor ? "?before=" + cursor : ""),revision);
   return <Panel title="Очередь согласования отпусков">
-    {error ? <p role="alert">{error}</p> : !data ? <Loading/> : data.items.length ? <ul>{data.items.map(row => <li key={row.id}>
+    {error ? <p role="alert">{error}</p> : !data ? <Loading/> : data.items.length ? <ul className="queue">{data.items.map(row => <li key={row.id}>
       <Link href={"/requests/" + row.id}>{findName(people,row.user_id)} · {dateText(row.start)} — {dateText(row.end)}</Link>
     </li>)}</ul> : <Empty>Нет заявлений на рассмотрении</Empty>}
     {cursor && <button onClick={() => setCursor(undefined)}>Первая страница</button>}
@@ -118,7 +123,7 @@ function Detail({props}: {props:Props}) {
       form?.reset();refresh();
     } catch (e) {setFailure((e as Error).message);refresh();} finally {setPending(false);}
   }
-  if (error) return <Empty>{error}</Empty>;
+  if (error) return <LoadFailure message={error} retry={refresh}/>;
   if (!data) return <Loading/>;
   return <>
     {failure && <p className="error banner" role="alert">{failure}</p>}
@@ -166,7 +171,7 @@ function Person({person,departments}: {person:Employee;departments:Department[]}
   return <Link className="person" href={"/employees/" + person.id}><Avatar name={person.name}/><div><b>{person.name}</b><small>{person.position}</small><small>{findName(departments,person.department_id)}</small></div>{person.working_status && <Badge value={person.working_status}/>}</Link>;
 }
 
-function ScheduleView({user,people,open,revision,absenceOnly}:Props & {absenceOnly?:boolean}) {
+function ScheduleView({user,people,open,revision,absenceOnly,refresh}:Props & {absenceOnly?:boolean}) {
   function currentWeek() {
     const day = dateKey();
     const weekday = new Date(day+"T12:00:00Z").getUTCDay();
@@ -177,6 +182,7 @@ function ScheduleView({user,people,open,revision,absenceOnly}:Props & {absenceOn
   const end = offset(start,6);
   const {data,error} = useRecord<Schedule>("/schedule?start=" + start + "&end=" + end,revision);
   const days = Array.from({length:7},(_,index) => offset(start,index));
+  const today = dateKey();
   const roster = people.filter(p => !selected || p.id === Number(selected));
   const shifts = new Map(data?.shifts.map(s=>[s.user_id+":"+s.day,s]));
   const absences = new Map<number,Schedule["absences"]>();
@@ -192,12 +198,12 @@ function ScheduleView({user,people,open,revision,absenceOnly}:Props & {absenceOn
       <button onClick={() => setStart(currentWeek())}>Текущая неделя</button>
       {user.role !== "EMPLOYEE" && <Field label="Сотрудник"><select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Все сотрудники</option>{people.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
     </div>
-    {error ? <Empty>{error}</Empty> : !data ? <Loading/> : <Table headers={["Сотрудник",...days.map(dateText)]}>{roster.map(p=><tr key={p.id}>
-      <td><span className="project-link"><Avatar name={p.name}/><b>{p.name}</b></span></td>{days.map(day=>{
+    {error ? <LoadFailure message={error} retry={refresh}/> : !data ? <Loading/> : !roster.length ? <Empty>Нет сотрудников</Empty> : <Table headers={["Сотрудник",...days.map(day=>new Intl.DateTimeFormat("ru-RU",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"}).format(new Date(day)))]}>{roster.map(p=><DataRow key={p.id} cells={[
+      <span key="employee" className="project-link"><Avatar name={p.name}/><b>{p.name}</b></span>, ...days.map(day=>{
         const absent = absences.get(p.id)?.find(a=>a.start<=day && day<=a.end);
         const shift = shifts.get(p.id+":"+day);
-        return <td key={day}>{absent ? <Badge value={absent.kind === "LEAVE" ? "LEAVE" : "ABSENT"}/> : !absenceOnly && user.role !== "EMPLOYEE" ? <button className="shift-cell" onClick={()=>open("shift:"+p.id+":"+day+":"+(shift?.kind || "DAY"))} aria-label={p.name+", "+dateText(day)+": "+(shift ? labels[shift.kind] : "назначить смену")}>{shift ? <Badge value={shift.kind}/> : "+"}</button> : !absenceOnly && shift ? <Badge value={shift.kind}/> : "—"}</td>;
-      })}</tr>)}</Table>}</Panel></>;
+        return <div key={day} className={day===today ? "current-day" : undefined}>{absent ? <Badge value={absent.kind === "LEAVE" ? "LEAVE" : "ABSENT"}/> : !absenceOnly && user.role !== "EMPLOYEE" ? <button className="shift-cell" onClick={()=>open("shift:"+p.id+":"+day+":"+(shift?.kind || "DAY"))} aria-label={p.name+", "+dateText(day)+": "+(shift ? labels[shift.kind] : "назначить смену")}>{shift ? <Badge value={shift.kind}/> : "+"}</button> : !absenceOnly && shift ? <Badge value={shift.kind}/> : "—"}</div>;
+      })]}/>)}</Table>}</Panel></>;
 }
 
 function Profile({user,departments,refresh}:Props) {
@@ -218,7 +224,7 @@ function Profile({user,departments,refresh}:Props) {
       window.dispatchEvent(new Event("session-expired"));
     } catch (e) {setPasswordError((e as Error).message);} finally {setChangingPassword(false);}
   }
-  return <><Header title="Мой профиль"/><Panel title="Контактные данные"><div className="profile-head"><Avatar name={user.name}/><div><h2>{user.name}</h2><p>{user.position} · {findName(departments,user.department_id)}</p></div></div>
+  return <><Header title="Мой профиль"/><div className="work-grid profile-grid"><Panel title="Контактные данные"><div className="profile-head"><Avatar name={user.name}/><div><h2>{user.name}</h2><p>{user.position} · {findName(departments,user.department_id)}</p></div></div>
     <form onSubmit={save}><Field label="Email"><input value={user.email} readOnly/></Field><Field label="Телефон"><input type="tel" name="phone" maxLength={40} defaultValue={user.phone}/></Field>
     {error && <p className="error" role="alert">{error}</p>}{message && <p role="status">{message}</p>}<button className="primary">Сохранить профиль</button></form></Panel>
     <Panel title="Сменить пароль"><form onSubmit={changePassword}>
@@ -226,7 +232,7 @@ function Profile({user,departments,refresh}:Props) {
       <Field label="Новый пароль"><input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></Field>
       {passwordError && <p className="error" role="alert">{passwordError}</p>}
       <button className="primary" disabled={changingPassword}>Сменить пароль и выйти</button>
-    </form></Panel></>;
+    </form></Panel></div></>;
 }
 
 function DirectoryProfile({id,props}: {id:number;props:Props}) {
@@ -269,6 +275,17 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
   const [failure,setFailure] = useState("");
   const [updating,setUpdating] = useState<number>();
   const peopleById = new Map(people.map(p=>[p.id,p]));
+  const hasFilters = query || filter || secondary || assignee || priority || departmentFilter || due || from || to || sort;
+  function resetFilters() {
+    setQuery("");setFilter("");setSecondary("");setAssignee("");setPriority("");
+    setDepartmentFilter("");setDue("");setFrom("");setTo("");setSort("");
+  }
+  function filterSummary(count:number) {
+    return <div className="filter-summary">
+      <span role="status">Найдено · {count}</span>
+      {hasFilters && <button className="text-link" onClick={resetFilters}>Сбросить фильтры</button>}
+    </div>;
+  }
   async function updateTask(id:number,status:string) {
     setUpdating(id);setFailure("");
     try {await api("/tasks/"+id,"PATCH",{status});props.refresh();}
@@ -288,8 +305,9 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
       (!filter || (filter==="active" ? p.status!=="DONE" : p.status===filter)));
     return <><Header title="Проекты" summary="Прогресс, участники и сроки" action={director && plus("Создать проект",() => open("project"))}/>
       <Panel title="Каталог проектов" action={<div className="tabs">{[["cards","Карточки"],["list","Таблица"]].map(([key,label])=><button aria-pressed={mode===key} className={mode===key?"selected":""} key={key} onClick={()=>setMode(key)}>{label}</button>)}</div>}>
-        <div className="filters"><Field label="Поиск"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Название проекта"/></Field><Field label="Статус"><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Все статусы</option><option value="active">Активные</option>{["ON_TRACK","RISK","LATE","DONE"].map(option)}</select></Field>
+        <div className="filters"><Field label="Поиск"><input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Название проекта"/></Field><Field label="Статус"><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Все статусы</option><option value="active">Активные</option>{["ON_TRACK","RISK","LATE","DONE"].map(option)}</select></Field>
           <Field label="Отдел"><select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="">Все отделы</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field></div>
+        {filterSummary(rows.length)}
         {rows.length === 0 ? <Empty>Проекты по выбранным фильтрам не найдены</Empty> : mode === "list" ? <ProjectTable projects={rows} people={people}/> : <div className="project-catalog">{rows.map(p=><Link key={p.id} className="project-card" href={"/projects/"+p.id}><div className="panel-head"><h3>{p.name}</h3><Badge value={p.status}/></div><p>{p.description}</p><div className="project-progress"><div className="progress"><i style={{width:p.progress+"%"}}/></div><b>{p.progress}%</b></div><dl className="details"><dt>Срок</dt><dd>{dateText(p.deadline)}</dd><dt>Задачи</dt><dd>{p.task_count} · просрочено {p.overdue_count}</dd><dt>Исполнители</dt><dd>{p.assignee_ids.map(id=>peopleById.get(id)?.name).filter(Boolean).join(", ") || "—"}</dd></dl></Link>)}</div>}
       </Panel></>;
   }
@@ -305,8 +323,8 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
     const priorities:Record<string,number> = {HIGH:0,MEDIUM:1,LOW:2};
     rows.sort((a,b)=>sort==="name" ? a.name.localeCompare(b.name,"ru") : sort==="priority" ? priorities[a.priority]-priorities[b.priority] || a.deadline.localeCompare(b.deadline) : a.deadline.localeCompare(b.deadline));
     return <><Header title={user.role === "EMPLOYEE" ? "Мои задачи" : "Задачи"} summary="Назначение задач и контроль сроков" action={coordinator && plus("Создать задачу",() => open("task"))}/>
-      <Panel title="Рабочие задачи" action={<div className="tabs">{[["list","Список"],["board","Доска"]].map(([key,name]) => <button key={key} className={mode===key ? "selected" : ""} onClick={()=>setMode(key)}>{name}</button>)}</div>}>
-        <div className="filters"><Field label="Поиск"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Название задачи"/></Field>
+      <Panel title="Рабочие задачи" action={<div className="tabs">{[["list","Список"],["board","Доска"]].map(([key,name]) => <button key={key} aria-pressed={mode===key} className={mode===key ? "selected" : ""} onClick={()=>setMode(key)}>{name}</button>)}</div>}>
+        <div className="filters"><Field label="Поиск"><input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Название задачи"/></Field>
         <Field label="Статус"><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Все статусы</option><option value="active">Активные</option>{statuses.map(option)}</select></Field>
         <Field label="Проект"><select value={secondary} onChange={e=>setSecondary(e.target.value)}><option value="">Все проекты</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
         {user.role !== "EMPLOYEE" && <Field label="Исполнитель"><select value={assignee} onChange={e=>setAssignee(e.target.value)}><option value="">Все исполнители</option>{people.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
@@ -315,8 +333,9 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
         <Field label="Сортировка"><select value={sort} onChange={e=>setSort(e.target.value)}><option value="">По сроку</option><option value="priority">По приоритету</option><option value="name">По названию</option></select></Field>
         {(director || hr) && <Field label="Отдел"><select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="">Все отделы</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>}
         {(from || to) && <button onClick={()=>{setFrom("");setTo("");}}>Сбросить период</button>}</div>
+        {filterSummary(rows.length)}
         {failure && <p className="error" role="alert">{failure}</p>}
-        {mode === "list" ? <TaskTable rows={rows} people={people} projects={projects} quick={t=>user.role !== "HR" && !(user.role==="EMPLOYEE" && t.status==="CANCELLED") ? <select aria-label={"Статус задачи «"+t.name+"»"} disabled={updating!==undefined} value={t.status} onChange={e=>void updateTask(t.id,e.target.value)}>{statuses.filter(s=>user.role!=="EMPLOYEE" || s!=="CANCELLED").map(option)}</select> : <Badge value={t.status}/>}/> : <div className="board">{statuses.filter(s=>!filter || filter===s || filter==="active" && !["COMPLETED","CANCELLED"].includes(s)).map(s=><div key={s}><h3>{labels[s]}</h3>{rows.filter(t=>t.status===s).map(t=><Link className="board-card" key={t.id} href={"/tasks/" + t.id}><b>{t.name}</b><small>{dateText(t.deadline)}</small><Badge value={t.priority}/></Link>)}</div>)}</div>}
+        {mode === "list" ? <TaskTable rows={rows} people={people} projects={projects} quick={t=>user.role !== "HR" && !(user.role==="EMPLOYEE" && t.status==="CANCELLED") ? <select aria-label={"Статус задачи «"+t.name+"»"} disabled={updating!==undefined} value={t.status} onChange={e=>void updateTask(t.id,e.target.value)}>{statuses.filter(s=>user.role!=="EMPLOYEE" || s!=="CANCELLED").map(option)}</select> : <Badge value={t.status}/>}/> : !rows.length ? <Empty>Задач по выбранным фильтрам нет</Empty> : <div className="board">{statuses.filter(s=>!filter || filter===s || filter==="active" && !["COMPLETED","CANCELLED"].includes(s)).map(s=><div key={s}><h3>{labels[s]} <small>{rows.filter(t=>t.status===s).length}</small></h3>{rows.filter(t=>t.status===s).map(t=><Link className="board-card" key={t.id} href={"/tasks/" + t.id}><b>{t.name}</b><small>{dateText(t.deadline)}</small><Badge value={t.priority}/></Link>)}</div>)}</div>}
       </Panel></>;
   }
   if (section === "requests") {
@@ -327,10 +346,13 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
       <AnnualLeaveBalance revision={props.revision}/>
       {hr && <LeaveReviewQueue revision={props.revision} people={people}/>}
       <Panel title={hr ? "Все заявления" : "История заявлений"}><div className="filters">
-        {hr && <><Field label="Сотрудник"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя сотрудника"/></Field><Field label="Отдел"><select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="">Все отделы</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field></>}
+        {hr && <><Field label="Сотрудник"><input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя сотрудника"/></Field><Field label="Отдел"><select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="">Все отделы</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field></>}
         <Field label="Тип"><select value={secondary} onChange={e=>setSecondary(e.target.value)}><option value="">Все типы</option>{["LEAVE","SICK"].map(option)}</select></Field>
         <Field label="Статус"><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Все статусы</option>{["PENDING","APPROVED","REJECTED","RETURNED"].map(option)}</select></Field></div>
-        {rows.length ? <Table headers={["Сотрудник","Заявление","Период","Статус"]}>{rows.map(r=><tr key={r.id}><td>{findName(people,r.user_id)}</td><td><Link className="table-link" href={"/requests/"+r.id}>{labels[r.kind]}</Link></td><td>{dateText(r.start)} — {dateText(r.end)}</td><td><Badge value={r.status}/></td></tr>)}</Table> : <Empty>Заявлений по выбранным фильтрам нет</Empty>}
+        {filterSummary(rows.length)}
+        {rows.length ? <Table headers={["Сотрудник","Заявление","Период","Статус"]}>{rows.map(r=>
+          <DataRow key={r.id} cells={[findName(people,r.user_id),<Link key="request" className="table-link" href={"/requests/"+r.id}>{labels[r.kind]}</Link>,
+            dateText(r.start)+" — "+dateText(r.end),<Badge key="status" value={r.status}/>]}/>)}</Table> : <Empty>Заявлений по выбранным фильтрам нет</Empty>}
       </Panel></>;
   }
   if (section === "employees" && id) return <DirectoryProfile id={id} props={props}/>;
