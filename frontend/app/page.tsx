@@ -137,7 +137,7 @@ export default function LandingPage() {
       <nav aria-label="Footer"><MenuLinks/></nav>
       <a href={repo}><Github size={16} aria-hidden/> GitHub</a>
       <a href={repo + "#readme"}>Documentation</a>
-      <a className="lp-version" href={repo + "/releases/tag/v0.5.0-preview.1"}>v0.5.0-preview.1</a>
+      <a className="lp-version" href={repo + "/blob/main/docs/release-v0.6.0.md"}>v0.6.0</a>
       <small>© 2026 Enterprise OS</small>
     </footer>
   </div>;

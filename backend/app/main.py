@@ -19,7 +19,7 @@ from .security_audit import Action, Outcome, record_event
 from .services import absence, dashboard, employee, history, project_info, projects_with_stats, record, staff_status, task, today
 
 app = FastAPI(
-    title="Enterprise OS Professional Edition", version="0.5.0-preview.1", debug=False,
+    title="Enterprise OS Professional Edition", version="0.6.0", debug=False,
     docs_url=None if security.production else "/docs",
     swagger_ui_oauth2_redirect_url=None,
     redoc_url=None if security.production else "/redoc",

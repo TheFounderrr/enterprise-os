@@ -21,7 +21,7 @@ const geist = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Enterprise OS v0.5.0-preview.1",
+  title: "Enterprise OS v0.6.0",
   description: "Управление компанией",
   icons: { icon: { url: "/register.svg", type: "image/svg+xml", sizes: "any" } },
 };
