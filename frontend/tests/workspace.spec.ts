@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { dateKey, offset } from "../components/data";
+import { dateKey, dateText, offset, type Overview, type User } from "../components/data";
 
 const password = process.env.DEMO_PASSWORD;
 test.skip(!password, "Set DEMO_PASSWORD and start the seeded workspace");
@@ -15,7 +15,31 @@ async function signIn(page: Page, role: string) {
 
 for (const [role,title,widget,menuItem] of [["director","Панель директора","Выполнение по отделам","Оргструктура"],["hr","Панель HR","Очередь согласования","Отпуска и отсутствия"],["manager","Панель руководителя","Нагрузка команды","График команды"],["employee","Личный кабинет","Мои задачи на сегодня","Мой график"]]) {
   test(role + " opens the role dashboard", async ({page}) => {
+    const overview = page.waitForResponse(r => new URL(r.url()).pathname === "/api/overview" && r.ok());
+    const account = page.waitForResponse(r => new URL(r.url()).pathname === "/api/me" && r.ok());
     await signIn(page,role);
+    const data: Overview = await (await overview).json();
+    const me: User = await (await account).json();
+    expect(me.role).toBe(role.toUpperCase());
+    const c = data.counts;
+    const plan = c.planned ? c.completion + "%" : "—";
+    const metrics = {
+      director: [c.employees,c.projects,plan,c.overdue],
+      hr: [c.employees,c.pending,c.leave,c.absent],
+      manager: [c.employees,c.active,c.overdue,plan],
+      employee: [c.active,c.completed,me.leave_days === null ? "Не установлен" : me.leave_days+" дн.",
+        data.next_shift ? dateText(data.next_shift.day) : "—"],
+    }[role];
+    expect(metrics).toBeDefined();
+    await expect(page.locator("main .metric-link strong")).toHaveText(metrics!.map(String));
+    expect(data.trend.reduce((total,row)=>total+row.done,0)).toBe(c.finished);
+    expect(data.trend.reduce((total,row)=>total+row.planned,0)).toBe(c.planned);
+    expect(Object.values(data.project_status).reduce((sum,n)=>sum+n,0)).toBe(data.projects.length);
+    if (role === "employee" || role === "manager") {
+      expect(data.activity).toBeUndefined();
+      expect(data.department_stats).toBeUndefined();
+    }
+    if (role !== "director") await expect(page.locator("main").getByRole("button",{name:"Создать проект"})).toHaveCount(0);
     await expect(page.locator("main").getByText(title,{exact:true})).toBeVisible();
     await page.getByRole("button",{name:"Сменить тему"}).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme","light");

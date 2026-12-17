@@ -340,14 +340,14 @@ function SectionContent(props:Props & {params: Pick<URLSearchParams,"get">}) {
   }
   if (section === "requests") {
     const rows = requests.filter(r => (!filter || r.status === filter) && (!secondary || r.kind === secondary) && matches(findName(people,r.user_id),query) && (!departmentFilter || peopleById.get(r.user_id)?.department_id===Number(departmentFilter)));
-    return <><Header title={hr ? "Заявления сотрудников" : "Мои заявления"} summary={hr ? "Очередь согласований и история" : "Отпуска, больничные и история решений"}
+    return <><Header title={hr ? "Заявления сотрудников" : "Мои заявления"} summary={hr ? "Очередь согласований и история" : hostedDemo ? "Отпуска и история решений" : "Отпуска, больничные и история решений"}
       action={<div className="actions">{plus("Подать отпуск",()=>open("LEAVE"))}{!hostedDemo && <button onClick={()=>open("SICK")}><CalendarDays size={17}/>Оформить больничный</button>}</div>}/>
       {hostedDemo && <p className="muted">В демоверсии оформление больничных и обмен медицинскими документами отключены.</p>}
       <AnnualLeaveBalance revision={props.revision}/>
       {hr && <LeaveReviewQueue revision={props.revision} people={people}/>}
       <Panel title={hr ? "Все заявления" : "История заявлений"}><div className="filters">
         {hr && <><Field label="Сотрудник"><input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя сотрудника"/></Field><Field label="Отдел"><select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="">Все отделы</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></Field></>}
-        <Field label="Тип"><select value={secondary} onChange={e=>setSecondary(e.target.value)}><option value="">Все типы</option>{["LEAVE","SICK"].map(option)}</select></Field>
+        <Field label="Тип"><select value={secondary} onChange={e=>setSecondary(e.target.value)}><option value="">Все типы</option>{option("LEAVE")}{!hostedDemo && option("SICK")}</select></Field>
         <Field label="Статус"><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Все статусы</option>{["PENDING","APPROVED","REJECTED","RETURNED"].map(option)}</select></Field></div>
         {filterSummary(rows.length)}
         {rows.length ? <Table headers={["Сотрудник","Заявление","Период","Статус"]}>{rows.map(r=>
