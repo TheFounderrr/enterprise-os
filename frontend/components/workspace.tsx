@@ -1,64 +1,20 @@
 "use client";
 
-import { demoMailNotice, useHostedDemo } from "./hosted-demo";
-import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
+import { useHostedDemo } from "./hosted-demo";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { workspacePath } from "./shell/navigation";
 import { ApplicationShell } from "./shell/application-shell";
-import { z } from "zod";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
-import { api, dateKey, offset, type Department, type Employee, type Note, type Overview, type Project, type RequestRow, type Task, type User } from "./data";
+import { Authentication, AuthStatus, type IdentityLink } from "./authentication";
+import { api, ApiError, dateKey, offset, type Department, type Employee, type Note, type Overview, type Project, type RequestRow, type Task, type User } from "./data";
 import { Dialog, Field, Loading } from "./ui";
-import { Button, Card, FormField, Input } from "./foundation";
-import { ThemeSwitch } from "./theme";
 import RoleDashboard from "./role-dashboard";
 import { Section } from "./sections";
 import { Editor } from "./editor";
 
 const workspaceSubtitle = {DIRECTOR:"Операционная сводка компании", HR:"Кадровые процессы, график и согласования", MANAGER:"Сроки, задачи и загрузка команды", EMPLOYEE:"Ваши задачи, заявления и рабочий график"};
 const welcome = {DIRECTOR:"Панель директора", HR:"Панель HR", MANAGER:"Панель руководителя", EMPLOYEE:"Личный кабинет"};
-const loginSchema = z.object({email:z.string().email("Введите корректный email"),password:z.string()});
-
-function Brand() {
-  return <div className="brand"><span className="brand-mark" aria-hidden="true"/><div><b>Enterprise OS</b><small>Рабочее пространство</small></div></div>;
-}
-
-function SignIn({done}: {done:()=>void}) {
-  const hostedDemo = useHostedDemo();
-  const [mode,setMode] = useState<"login"|"recover"|"reset"|"invite">("login");
-  const [token,setToken] = useState("");
-  const [error,setError] = useState("");
-  const [message,setMessage] = useState("");
-  const {register,handleSubmit,formState:{errors,isSubmitting}} = useForm<z.infer<typeof loginSchema>>({resolver:zodResolver(loginSchema),defaultValues:{email:"",password:""}});
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.hash.slice(1));
-    const invite = params.get("invite");
-    const key = invite ?? params.get("reset");
-    if (key) {setMode(invite ? "invite" : "reset"); setToken(key); window.history.replaceState(null,"",window.location.pathname);}
-  }, []);
-  async function send(email:string,password:string) {
-    setError(""); setMessage("");
-    try {
-      if (mode === "login") { await api("/auth/login","POST",{email,password}); done(); }
-      if (mode === "recover") { await api("/auth/recover","POST",{email}); setMessage("Если учётная запись существует, проверьте почту."); }
-      if (mode === "reset") { await api("/auth/reset","POST",{token,password}); setMode("login"); setMessage("Пароль изменён. Войдите с новым паролем."); }
-      if (mode === "invite") { await api("/auth/invitations/accept","POST",{token,password}); setToken(""); setMode("login"); setMessage("Учётная запись активирована. Войдите с новым паролем."); }
-    } catch (e) {setError((e as Error).message);}
-  }
-  return <main className="login"><ThemeSwitch className="login-theme"/>
-    <Card className="login-card"><Brand/><h1>{mode === "login" ? "Вход в систему" : mode === "recover" ? "Восстановление доступа" : mode === "invite" ? "Активация учётной записи" : "Новый пароль"}</h1>
-      {hostedDemo && mode === "recover" && <p className="form-note">{demoMailNotice}</p>}
-      <form onSubmit={mode === "reset" || mode === "invite" ? (e:FormEvent<HTMLFormElement>) => {e.preventDefault(); void send("",String(new FormData(e.currentTarget).get("new")));} : handleSubmit(v => send(v.email,v.password))}>
-        {(mode === "login" || mode === "recover") && <FormField label="Email" error={errors.email?.message}><Input {...register("email")} type="email" autoComplete="username" required/></FormField>}
-        {mode === "login" && <FormField label="Пароль"><Input {...register("password")} type="password" autoComplete="current-password" required/></FormField>}
-        {(mode === "reset" || mode === "invite") && <FormField label="Новый пароль"><Input name="new" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></FormField>}
-        {error && <p className="error" role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-        <Button type="submit" loading={isSubmitting}>{mode === "login" ? "Войти" : mode === "recover" ? "Отправить ссылку" : mode === "invite" ? "Активировать" : "Сохранить пароль"}</Button>
-      </form><Button variant="link" onClick={() => {setMode(mode === "login" ? "recover" : "login");setError("");setMessage("");}}>{mode === "login" ? "Забыли пароль?" : "Вернуться ко входу"}</Button>
-    </Card></main>;
-}
 
 export default function Workspace() {
   const hostedDemo = useHostedDemo();
@@ -68,9 +24,10 @@ export default function Workspace() {
   const section = path === workspacePath ? "" : parts[0] || "";
   const id = Number(parts[1] || 0);
   const [user,setUser] = useState<User|null|undefined>(undefined);
-  const [identityLink,setIdentityLink] = useState(false);
+  const [identityLink, setIdentityLink] = useState<IdentityLink>();
   const [error,setError] = useState("");
-  const [boot,setBoot] = useState("");
+  const [offline, setOffline] = useState(false);
+  const [expired, setExpired] = useState(false);
   const [editor,setEditor] = useState("");
   const [editRow,setEditRow] = useState<RequestRow>();
   const [revision,setRevision] = useState(0);
@@ -88,19 +45,24 @@ export default function Workspace() {
   const [start,setStart] = useState("");
   const [department,setDepartment] = useState("");
   const loadUser = useCallback(async () => {
-    setBoot("");
+    setOffline(false);
     try {setUser(await api<User>("/me"));} catch (e) {
-      if ((e as Error).message === "Войдите в систему") setUser(null);
-      else {setBoot((e as Error).message);setUser(undefined);}
+      if (e instanceof ApiError && e.status === 401) setUser(null);
+      else {setOffline(true);setUser(undefined);}
     }
   },[]);
   useEffect(() => {
     const fragment = new URLSearchParams(window.location.hash.slice(1));
-    setIdentityLink(Boolean(fragment.get("invite") || fragment.get("reset")));
+    const invite = fragment.get("invite");
+    const token = invite || fragment.get("reset");
+    if (token) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+      setIdentityLink({ mode: invite ? "invite" : "reset", token });
+    }
     void loadUser();
-    const expired = () => {setUser(null);setEditor("");};
-    window.addEventListener("session-expired",expired);
-    return () => window.removeEventListener("session-expired",expired);
+    const onExpired = () => {setExpired(true);setUser(null);setEditor("");};
+    window.addEventListener("session-expired",onExpired);
+    return () => window.removeEventListener("session-expired",onExpired);
   },[loadUser]);
   const userId = identityLink ? undefined : user?.id;
   const filtersKey = [userId,start,end,department,revision].join("|");
@@ -137,9 +99,19 @@ export default function Workspace() {
     setEditRow(row);
     setEditor(kind);
   }
-  if (boot) return <main className="login"><Card className="login-card"><Brand/><p role="alert">{boot}</p><button className="primary" onClick={loadUser}>Повторить</button></Card></main>;
-  if (user === undefined) return <Loading/>;
-  if (!user || identityLink) return <SignIn done={() => {setIdentityLink(false);setUser(undefined);setOverview(undefined);setPeople([]);setProjects([]);setTasks([]);setRequests([]);setNotes([]);setDepartments([]);setStart("");setEnd("");setDepartment("");refresh();router.replace(workspacePath);}}/>;
+  if (offline) return <AuthStatus retry={loadUser}/>;
+  if (user === undefined) return <AuthStatus/>;
+  if (!user || identityLink) return <Authentication expired={expired} identity={identityLink}
+    clearToken={() => setIdentityLink(link => link && { ...link, token: "" })} done={() => {
+    setIdentityLink(undefined);
+    setExpired(false);
+    setUser(undefined);
+    setOverview(undefined);
+    setPeople([]); setProjects([]); setTasks([]); setRequests([]); setNotes([]); setDepartments([]);
+    setStart(""); setEnd(""); setDepartment("");
+    refresh();
+    router.replace(workspacePath);
+  }}/>;
   const director = user.role === "DIRECTOR";
   const hr = user.role === "HR";
   async function markRead(noteId: number) {

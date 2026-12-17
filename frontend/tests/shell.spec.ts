@@ -56,6 +56,10 @@ for (const role of Object.keys(roles) as (keyof typeof roles)[]) {
     const audit = await page.request.get("/api/security/audit?limit=1");
     expect(audit.status()).toBe(role === "director" ? 200 : 403);
     if (isMobile) {
+      // During the drawer's translation, subpixel rounding can report 43.99998 for a 44px control.
+      await page.getByRole("dialog").evaluate(async drawer => {
+        await Promise.all(drawer.getAnimations().map(animation => animation.finished));
+      });
       await checkTouchTargets(nav.getByRole("link"));
       await checkTouchTargets(page.getByRole("dialog").getByRole("button"));
       await page.keyboard.press("Escape");
