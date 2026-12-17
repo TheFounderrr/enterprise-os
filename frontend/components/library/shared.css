@@ -1,0 +1,63 @@
+/* Used by both the existing workspace and the component catalog. */
+.eos-actions, .eos-heading, .eos-pagination {
+  display:flex;
+  align-items:center;
+  gap:var(--space-2);
+  flex-wrap:wrap;
+  min-width:0;
+}
+.eos-heading, .eos-pagination {justify-content:space-between;gap:var(--space-3)}
+.eos-heading > div {min-width:0;overflow-wrap:anywhere}
+.eos-heading :is(h1,h2,p) {margin:0;color:var(--foreground)}
+.eos-heading h1 {font:var(--type-h1);letter-spacing:-.035em}
+.eos-heading h2 {font:var(--type-h2);letter-spacing:-.02em}
+.eos-heading p {font:var(--type-body);color:var(--foreground-muted);margin-top:var(--space-1)}
+.eos-avatar {
+  display:inline-grid;
+  place-items:center;
+  background:var(--surface-selected);
+  color:var(--link);
+  border:1px solid var(--border-subtle);
+  font:var(--type-caption);
+  font-weight:650;
+  width:2.125rem;
+  height:2.125rem;
+  border-radius:var(--radius-full);
+  flex:none;
+}
+.eos-pagination {font:var(--type-table);color:var(--foreground-muted);margin-block:var(--space-3)}
+.eos-pagination .eos-button {font:var(--type-table);font-weight:550}
+.eos-dialog {
+  color:var(--foreground);
+  background:var(--surface);
+  border:1px solid var(--border-subtle);
+  border-radius:var(--radius-xl);
+  padding:var(--space-5);
+  width:min(32.5rem,calc(100% - 1.5rem));
+  max-height:calc(100dvh - 1.5rem);
+  box-shadow:var(--elevation-4);
+  overscroll-behavior:contain;
+  overflow:auto;
+  overflow-wrap:anywhere;
+}
+.eos-dialog::backdrop {background:rgb(9 9 11 / .62)}
+.eos-dialog > .eos-heading {flex-wrap:nowrap;margin-bottom:var(--space-3)}
+.eos-dialog > .eos-heading h2 {min-width:0}
+.eos-dialog > p {color:var(--foreground-muted);margin:0 0 var(--space-4)}
+.eos-dialog > [role=alert] {color:var(--error)}
+.eos-dialog > .eos-actions {justify-content:flex-end;margin-top:var(--space-5)}
+.eos-dialog[data-drawer] {
+  margin:0 0 0 auto;
+  width:min(27rem,100%);
+  height:100dvh;
+  max-width:none;
+  max-height:none;
+  border-radius:0;
+}
+html:has(.eos-dialog[open]) {overflow:hidden}
+@media (prefers-reduced-motion:no-preference) {
+  .eos-dialog[open] {animation:eos-appear var(--motion-dialog) var(--ease-out)}
+  .eos-dialog[data-drawer][open] {animation:eos-slide var(--motion-drawer) var(--ease-out)}
+}
+@keyframes eos-appear {from {opacity:0;transform:translateY(4px)}}
+@keyframes eos-slide {from {transform:translateX(100%)}}

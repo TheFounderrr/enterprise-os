@@ -45,6 +45,12 @@ export function offset(day: string, count: number) {
 export function dateText(day: string) {
   return new Intl.DateTimeFormat("ru-RU", {day:"numeric", month:"short", timeZone:"UTC"}).format(new Date(day.slice(0,10) + "T12:00:00Z"));
 }
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 let pendingCsrf: Promise<string> | undefined;
 
 function csrfToken() {
@@ -52,7 +58,7 @@ function csrfToken() {
     cache: "no-store",
     headers: { "X-CSRF-Bootstrap": "1" },
   }).then(async (response) => {
-    if (!response.ok) throw new Error("Не удалось подготовить защищённый запрос.");
+    if (!response.ok) throw new ApiError(response.status, "Не удалось подготовить защищённый запрос.");
     const { token } = await response.json();
     return token as string;
   }).finally(() => { pendingCsrf = undefined; });
@@ -72,7 +78,7 @@ export async function api<T>(path: string, method = "GET", data?: object, extraH
   });
   if (response.status === 401 && path !== "/auth/login" && path !== "/me") window.dispatchEvent(new Event("session-expired"));
   const result = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(typeof result?.detail === "string" ? result.detail : response.status === 422 ?
+  if (!response.ok) throw new ApiError(response.status, typeof result?.detail === "string" ? result.detail : response.status === 422 ?
     "Проверьте заполнение полей." : "Не удалось выполнить запрос. Попробуйте ещё раз.");
   return result as T;
 }

@@ -1,5 +1,7 @@
 # Educational preview runbook
 
+**Existing v0.6 demo upgrades** — use the [update and acceptance checklist](update-v0.6.md). Skip all provisioning and initial migration steps below.
+
 This separate environment serves synthetic data only. Browser requests go to one exact Vercel HTTPS origin. The server-side Next route authenticates to the fixed Render HTTPS hostname using a dedicated random bearer credential. Render and Neon remain publicly addressable. The credential is not sent to the browser. Use one production Vercel deployment with no preview access to demo credentials. Leave the existing production and Oracle staging profiles separate.
 
 ## Preconditions and configuration

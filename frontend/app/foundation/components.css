@@ -1,0 +1,116 @@
+/* Namespaced primitives come after the legacy element styles. */
+.eos-button, .eos-input {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  min-block-size: 2.25rem;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-control);
+  font: var(--type-medium);
+  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast);
+}
+
+.eos-button {
+  --action-bg: var(--primary);
+  --action-ink: var(--primary-foreground);
+  --action-hover: var(--primary-hover);
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--action-bg);
+  color: var(--action-ink);
+  border-color: transparent;
+  cursor: pointer;
+}
+.eos-button[data-size="sm"] {min-block-size:2rem; padding:var(--space-1) var(--space-2)}
+.eos-button[data-size="lg"] {min-block-size:2.75rem; padding-inline:var(--space-5)}
+.eos-button:is([data-variant="secondary"],[data-variant="outline"],[data-variant="ghost"]) {
+  --action-bg: transparent;
+  --action-ink: var(--foreground);
+  --action-hover: var(--surface-hover);
+}
+.eos-button[data-variant="secondary"] {--action-bg:var(--surface-raised); border-color:var(--border-subtle)}
+.eos-button[data-variant="outline"] {border-color:var(--border-control)}
+.eos-button[data-variant="destructive"] {
+  --action-bg:var(--error-bg);
+  --action-ink:var(--error);
+  --action-hover:var(--surface);
+  border-color:var(--error);
+}
+.eos-button[data-variant="link"] {
+  --action-bg:transparent;
+  --action-ink:var(--link);
+  --action-hover:transparent;
+  text-underline-offset:3px;
+}
+.eos-button:enabled:hover {background:var(--action-hover);border-color:currentColor}
+.eos-button[data-variant="link"]:hover {text-decoration:underline; border-color:transparent}
+.eos-button:enabled:active {box-shadow:inset 0 0 0 1px currentColor}
+.eos-icon {padding:0;inline-size:2.25rem;flex:none;aspect-ratio:1}
+.eos-icon[data-size="sm"] {inline-size:2rem;padding:0}
+.eos-icon[data-size="lg"] {inline-size:2.75rem;padding:0}
+.eos-icon > span {display:inline-flex}
+.eos-field {min-width:0;display:grid;gap:var(--space-1-5);font:var(--type-medium)}
+.eos-field small {font:var(--type-caption);color:var(--foreground-muted)}
+.eos-field [role="alert"] {color:var(--error)}
+.eos-input {width:100%;font:var(--type-body);background:var(--background);color:var(--foreground)}
+.eos-input::placeholder {color:var(--foreground-muted);opacity:1}
+.eos-input:read-only {background:var(--surface-raised)}
+.eos-input[aria-invalid="true"] {border-color:var(--error)}
+.eos-input:disabled, .eos-button:disabled {
+  background:var(--disabled-background);
+  color:var(--disabled-foreground);
+  border-color:transparent;
+  opacity:1;
+  cursor:not-allowed;
+}
+.eos-button[aria-busy="true"] {cursor:progress}
+.eos-card {
+  min-width:0;
+  padding:var(--space-5);
+  border:1px solid var(--border-subtle);
+  border-radius:var(--radius-lg);
+  background:var(--surface);
+  box-shadow:var(--elevation-1);
+}
+.eos-card[data-raised] {box-shadow:var(--elevation-2)}
+.eos-badge {
+  display:inline-flex;
+  align-items:center;
+  gap:var(--space-1);
+  max-width:100%;
+  overflow-wrap:anywhere;
+  padding:var(--space-half) var(--space-2);
+  font:var(--type-caption);
+  border-radius:var(--radius-sm);
+  color:var(--foreground-muted);
+  background:var(--surface-hover);
+}
+.eos-badge[data-tone="accent"] {color:var(--link);background:var(--surface-selected)}
+.eos-badge[data-tone="info"] {color:var(--info);background:var(--info-bg)}
+.eos-badge[data-tone="success"] {color:var(--success);background:var(--success-bg)}
+.eos-badge[data-tone="warning"] {color:var(--warning);background:var(--warning-bg)}
+.eos-badge[data-tone="error"] {color:var(--error);background:var(--error-bg)}
+.eos-skeleton {background:var(--surface-hover);height:.875rem;border-radius:var(--radius-xs)}
+.eos-skeleton[data-shape="block"] {height:5rem;border-radius:var(--radius-md)}
+.eos-skeleton[data-shape="avatar"] {height:2.5rem;width:2.5rem;border-radius:50%}
+
+@media (prefers-reduced-motion:no-preference) {
+  .eos-spinner {animation:eos-rotate 1s linear infinite}
+  .eos-skeleton {animation:eos-pulse 1.4s ease-in-out infinite alternate}
+}
+@keyframes eos-rotate {to {transform:rotate(360deg)}}
+@keyframes eos-pulse {to {opacity:.55}}
+
+@media (max-width:639px), (pointer:coarse) {
+  .eos-button[data-size], .eos-input {min-block-size:2.75rem}
+  .eos-icon[data-size] {inline-size:2.75rem}
+  .eos-input {font-size:1rem}
+  .eos-card {padding:var(--space-4)}
+}
+:focus-visible {outline:2px solid var(--focus-ring);outline-offset:3px}
+@media (forced-colors:active) {
+  :focus-visible {outline-color:Highlight}
+  .eos-button:disabled, .eos-input:disabled {color:GrayText;border-color:GrayText}
+}

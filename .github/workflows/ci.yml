@@ -133,6 +133,11 @@ jobs:
           npm run build
           npm run typecheck
           npx --no-install playwright install --with-deps chromium
+      - name: Test component library and accessibility
+        working-directory: frontend
+        run: |
+          node review/build.mjs
+          npx --no-install playwright test --config=review/playwright.config.ts --reporter=list
       - name: Start and verify real ClamAV
         run: |
           docker run --detach --name enterprise-ci-clamav --publish 127.0.0.1:3310:3310 clamav/clamav:1.4
@@ -291,8 +296,8 @@ jobs:
           result=0
           for service in backend frontend; do
             case "$service" in
-              backend) image=enterprise-os-backend:0.5.0-preview.1 ;;
-              frontend) image=enterprise-os-frontend:0.5.0-preview.1 ;;
+              backend) image=enterprise-os-backend:0.6.0 ;;
+              frontend) image=enterprise-os-frontend:0.6.0 ;;
             esac
             docker image inspect --format '{{.Id}} {{.Size}}' "$image" | tee "$TRIVY_REPORT_DIR/$service-image.txt"
             report="$RUNNER_TEMP/$service-trivy.json"

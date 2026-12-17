@@ -1,5 +1,6 @@
 "use client";
 
+import { demoMailNotice, useHostedDemo } from "./hosted-demo";
 import { useEffect, useState, type FormEvent } from "react";
 import { UploadCloud } from "lucide-react";
 import { api, dateKey, dateText, labels, leaveCommand, type Department, type Employee, type LeaveBalance, type Project, type RequestRow, type User } from "./data";
@@ -9,6 +10,7 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
   kind:string; row?:RequestRow; user:User; people:Employee[]; projects:Project[]; departments:Department[];
   close:()=>void; saved:()=>void;
 }) {
+  const hostedDemo = useHostedDemo();
   const shiftDefaults = editorKind.startsWith("shift:") ? editorKind.split(":").slice(1) : [];
   const kind = shiftDefaults.length ? "shift" : editorKind;
   const [pending,setPending] = useState(false);
@@ -99,6 +101,7 @@ export function Editor({kind:editorKind,row,user,people,projects,departments,clo
       </>}
       {(employee || ["department","project","task"].includes(kind)) && <Field label={employee ? "Имя и фамилия" : "Название"}><input name="name" defaultValue={person?.name} maxLength={160} required/></Field>}
       {(employee || kind === "project") && <Field label="Отдел"><select name="department_id" defaultValue={person?.department_id || ""} required><option value="">Выберите отдел</option>{departmentOptions}</select></Field>}
+      {employee && hostedDemo && <p className="form-note">{demoMailNotice}</p>}
       {employee && <><Field label="Email"><input name="email" type="email" defaultValue={person?.email} required/></Field>
         <div className="form-grid"><Field label="Должность"><input name="position" defaultValue={person?.position} maxLength={120} required/></Field><Field label="Роль"><select name="role" defaultValue={person?.role || "EMPLOYEE"}><option value="EMPLOYEE">Сотрудник</option><option value="MANAGER">Руководитель</option>{user.role === "DIRECTOR" && <option value="HR">HR-специалист</option>}</select></Field></div>
         <Field label="Руководитель"><select name="manager_id" defaultValue={person?.manager_id || ""}><option value="">Без руководителя</option>{people.filter(p => p.id !== employeeId && ["DIRECTOR","MANAGER"].includes(p.role)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field></>}

@@ -27,7 +27,7 @@ In Phase 8, require pull requests on `main`, add all seven required GitHub Actio
 
 ## Production container maintenance
 
-For v0.5.0-preview.1, Compose builds `enterprise-os-backend:0.5.0-preview.1` and `enterprise-os-frontend:0.5.0-preview.1`. The migration service shares the backend image. Trivy scans these same two tags and fails the job on HIGH or CRITICAL findings or missing reports. Keep both workflow references synchronized with Compose.
+For v0.6.0, Compose builds `enterprise-os-backend:0.6.0` and `enterprise-os-frontend:0.6.0`. The migration service shares the backend image. Trivy scans these same two tags and fails the job on HIGH or CRITICAL findings or missing reports. Keep both workflow references synchronized with Compose.
 
 Verify the run and both inventories against the exact candidate SHA. The [baseline push run](https://github.com/TheFounderrr/enterprise-os/actions/runs/49148734195) covers `ab5be13`. The release preparation changes require a fresh run. CI uses disposable services. Check the live deployment revisions, edge protection, sessions and tenant boundaries separately using the [demo runbook](../deploy/demo/README.md).
 

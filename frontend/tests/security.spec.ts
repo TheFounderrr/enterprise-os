@@ -46,8 +46,8 @@ test("demo edge only forwards bounded requests to the configured origin", async 
   }
 });
 
-test("production document CSP permits hydration and sends a fresh nonce", async ({ page }) => {
-  const response = await page.goto("/");
+for (const path of ["/", "/workspace"]) test("production document CSP permits hydration and sends a fresh nonce on " + path, async ({ page }) => {
+  const response = await page.goto(path);
   const policy = response?.headers()["content-security-policy"] ?? "";
   const nonce = policy.match(/'nonce-([^']+)'/)?.[1];
   expect(nonce).toBeTruthy();
@@ -55,7 +55,8 @@ test("production document CSP permits hydration and sends a fresh nonce", async 
   expect(policy).not.toContain("'unsafe-eval'");
   expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
   expect(response?.headers()["cache-control"]).toContain("no-store");
-  await expect(page.getByLabel("Email")).toBeVisible();
+  if (path === "/") await expect(page.getByRole("button", {name:/Change theme/})).toBeVisible();
+  else await expect(page.getByLabel("Email")).toBeVisible();
   expect(await page.locator("script[nonce]").first().evaluate((script: HTMLScriptElement) => script.nonce))
     .toBe(nonce);
   const next = await page.reload();

@@ -1,9 +1,9 @@
 FROM python:3.12.16-alpine3.23@sha256:9a7b46da82fe49a9118e0aa7e35ac3b831aa53ad4f4ebf3e16654732bc958a62 AS python-base
 
 # Pin the Alpine v3.23 security fixes in the shared build and runtime base.
-RUN apk add --no-cache krb5-libs=1.22.3-r0 \
-    busybox=1.37.0-r31 busybox-binsh=1.37.0-r31 ssl_client=1.37.0-r31 \
-    libcrypto3=3.5.10-r0 libssl3=3.5.10-r0
+RUN apk add --no-cache krb5-libs=1.22.4-r0 \
+    busybox=1.37.0-r34 busybox-binsh=1.37.0-r34 ssl_client=1.37.0-r34 \
+    libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 sqlite-libs=3.54.1-r1
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
